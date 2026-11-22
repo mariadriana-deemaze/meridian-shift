@@ -1,0 +1,15 @@
+# Named after the case's `id:`, and a sibling of `cases/` rather than a child of
+# it, because the simulator resolves checks at `parent.parent / "checks"`. This
+# file exists so that resolution has something to find.
+#
+# NOT A TEMPLATE FOR THE REAL CHECKS. `read_metrics` is the bare tool name
+# because `open_incident` calls `MeridianTools` directly, in one process, with
+# no MCP anywhere. From `02-first-line` on, the operator speaks only MCP and
+# every call is traced as `server.tool`, so a real check names
+# `monitoring.get_device_datapoints` with a `device` argument. Copying the line
+# below into `scenarios/day-one/checks/` produces a `required_reads` that fails
+# a correct run and a `max_tool_calls` that matches nothing and therefore always
+# passes (`incidents.md` §4).
+scenario: t-minimal
+required_reads:
+  - {tool: read_metrics, component: settlement}

@@ -1,0 +1,18 @@
+# A fixture, not fiction. The three scored incidents live in
+# `scenarios/day-one/cases/`; this one exists so `open_incident` has something
+# small and deterministic to open.
+#
+# The filename is `minimal.yaml` and the id is `t-minimal` on purpose. The
+# checks lookup keys off the `id:`, never the filename, and
+# `test_the_incident_id_comes_from_the_case_not_the_filename` is what holds that
+# true.
+id: t-minimal
+title: A minimal case, for the session fixture only
+seed: 7
+start_time: "09:00"
+warmup_ticks: 5
+incident:
+  id: INC-T001
+  summary: "Memory on settlement-1 is climbing. Fixture only; no agent reads this."
+faults:
+  - {type: resource, at: 2, instance: settlement-1, resource: memory, start_value: 80, rate: 0.5}
