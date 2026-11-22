@@ -1,0 +1,20 @@
+# A fixture, not fiction — `minimal.yaml` with the tickets credentials narrowed.
+#
+# It exists so `test_a_token_carries_exactly_the_cases_scopes` can fail. Against
+# a case that takes the server defaults, that test passes just as well against a
+# `mint_tokens` that ignores the case and hands back a constant, which is the
+# one thing this commit must not do (`00-main.md` §4).
+id: t-scoped
+title: A minimal case whose tickets credentials are read-only
+seed: 7
+start_time: "09:00"
+warmup_ticks: 5
+incident:
+  id: INC-T002
+  summary: "Memory on settlement-1 is climbing. Fixture only; no agent reads this."
+faults:
+  - {type: resource, at: 2, instance: settlement-1, resource: memory, start_value: 80, rate: 0.5}
+mcp:
+  credentials:
+    tickets:
+      scopes: [tickets:read]
