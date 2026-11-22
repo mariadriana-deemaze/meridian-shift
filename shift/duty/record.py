@@ -30,6 +30,12 @@ class IncidentRecord:
 
     `models` is keyed by seat even while there is one of them. A single model
     id would stop telling the two arms apart the moment they stop sharing one.
+
+    `refusals` is here because nothing else can carry one. A gate stops the
+    call before it leaves, so the world's trace never saw it and the action log
+    has nothing to show: the refusal exists only in what the model was handed
+    back. Without it a replay shows a run that did less, rather than a run that
+    was stopped — which is the one thing this system is built to demonstrate.
     """
 
     incident_id: str
@@ -42,6 +48,7 @@ class IncidentRecord:
     usage: dict[str, Any] = field(default_factory=dict)
     models: dict[str, str] = field(default_factory=dict)
     effects: list[dict[str, Any]] = field(default_factory=list)
+    refusals: list[dict[str, Any]] = field(default_factory=list)
     memory_after: list[dict[str, Any]] = field(default_factory=list)
     passed: bool | None = None
     error: str | None = None

@@ -104,6 +104,7 @@ class DutyRun:
             usage=self.usage(),
             models={self.arm: self.model},
             effects=[record.public() for record in self.run.sim.executor.audit],
+            refusals=refusals_in(self.run.messages),
             memory_after=_memory(self.run),
             passed=None if evaluation is None else evaluation.passed,
             error=self.run.error,
@@ -141,6 +142,23 @@ def run_arm(
     module = import_module(ARMS[arm])
     run = run_incident(module, Path(case), model=model, max_requests=max_requests, role=role)
     return DutyRun(run, arm=arm, model=name or _model_name(model))
+
+
+def refusals_in(messages: Sequence[Any]) -> list[dict[str, Any]]:
+    """The actions a control stopped, from what the model was handed back.
+
+    The only place they exist. A refusal never reaches the world, so it is in
+    neither the trace nor the action log, and the tool return the model read is
+    the whole record of it. Each carries its `origin`, which is what lets the
+    replay say *which* control refused rather than only that something did.
+    """
+    found: list[dict[str, Any]] = []
+    for message in messages:
+        for part in message.parts:
+            content = getattr(part, "content", None) if part.part_kind == "tool-return" else None
+            if isinstance(content, dict) and content.get("error") == "refused":
+                found.append({"tool": part.tool_name, **content})
+    return found
 
 
 def head_commit() -> str:
@@ -228,6 +246,7 @@ def run_live(case: Path, *, arm: Arm, model: str) -> IncidentRecord:
         usage=usage,
         models={arm: model},
         effects=actions,
+        refusals=refusals_in(list(result.all_messages())),
         passed=evaluation.get("passed"),
     )
 

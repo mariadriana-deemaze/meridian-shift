@@ -35,6 +35,12 @@ COPY shift/ ./shift/
 # building the project below. Copied here rather than with the lockfile so that
 # editing the README does not invalidate the dependency layer.
 COPY README.md ./
+
+# `shift/ui/theme.py` parses this file's front matter at import, resolving it
+# as `/app/DESIGN.md`. Left out of the image, the UI comes up with no tokens
+# inside the container while working perfectly on the author's machine, where
+# the file is on disk whether the image carries it or not.
+COPY DESIGN.md ./
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-dev
 
@@ -56,6 +62,7 @@ WORKDIR /app
 COPY --from=build --chown=shift:shift /app/.venv /app/.venv
 COPY --from=build --chown=shift:shift /app/meridian /app/meridian
 COPY --from=build --chown=shift:shift /app/shift /app/shift
+COPY --from=build --chown=shift:shift /app/DESIGN.md /app/DESIGN.md
 
 USER shift
 
