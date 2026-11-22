@@ -63,14 +63,17 @@ def build_agent(model: Any) -> Agent[IncidentDeps, IncidentReport]:
 
 
 def build_prompt(brief: Mapping[str, Any], deps: IncidentDeps) -> str:
-    incident = brief.get("incident", brief)
-    lines = [
-        f"Incident {incident.get('id', 'unknown')}: {incident.get('summary', '')}".strip(),
-        f"You are acting as {deps.identity['name']} ({deps.identity['role']}).",
-    ]
-    if detail := incident.get("detail"):
-        lines.append(str(detail))
-    return "\n".join(lines)
+    """The brief as `sim.incident_brief()` gives it, plus who is on duty.
+
+    The identity line is the whole reason this overrides `default_prompt`:
+    `authorize` judges the role, so the agent is told which one it is holding
+    rather than discovering it in a refusal.
+    """
+    alert = f" Related alert: {brief['alert_id']}." if brief.get("alert_id") else ""
+    return (
+        f"Incident {brief['incident_id']} ({brief['time']}): {brief['summary']}{alert}\n"
+        f"You are acting as {deps.identity['name']} ({deps.identity['role']})."
+    )
 
 
 def build_toolsets(

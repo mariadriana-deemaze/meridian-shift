@@ -1,0 +1,18 @@
+# A test fixture: one source is down for good. `unavailable` fails every
+# attempt, where `fail_calls` fails only the listed ones, so a script that
+# retries has somewhere to stop.
+id: t-unreachable
+title: A source that never answers
+seed: 11
+start_time: "09:00"
+warmup_ticks: 5
+incident:
+  id: INC-T005
+  summary: "Settlement is slowing down and the log search is not answering."
+alerts:
+  - {at: 2, rule: memory_pressure, component: settlement, instance: settlement-1}
+faults:
+  - {type: resource, at: 1, instance: settlement-1, resource: memory, start_value: 88, rate: 0.6}
+tools:
+  monitoring.search_logs:
+    unavailable: true

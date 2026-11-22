@@ -60,7 +60,7 @@ async def run_with(incident: Incident, *calls: tuple[str, dict[str, Any]]) -> An
     deps = deps_for(incident)
     agent = baseline.build_agent(script(*calls))
     return await agent.run(
-        baseline.build_prompt({"incident": {"id": incident.id, "summary": "x"}}, deps),
+        baseline.build_prompt(incident.sim.incident_brief(), deps),
         deps=deps,
         toolsets=baseline.build_toolsets(deps),
     )
@@ -75,6 +75,16 @@ def test_the_harness_contract_is_complete() -> None:
     the same module. A harness missing one of these fails silently."""
     for name in ("build_agent", "build_prompt", "build_toolsets", "after_run"):
         assert callable(getattr(baseline, name)), name
+
+
+def test_the_prompt_carries_the_brief_the_simulator_gives() -> None:
+    """`build_prompt` is handed `sim.incident_brief()` and nothing else, so it
+    reads that shape or it reads nothing. It also names the role, because
+    `authorize` judges the role and a refusal is a poor way to learn it."""
+    incident = open_incident(CASE)
+    prompt = baseline.build_prompt(incident.sim.incident_brief(), deps_for(incident))
+    assert incident.sim.incident_brief()["incident_id"] in prompt
+    assert "on-call" in prompt
 
 
 @pytest.mark.anyio
@@ -132,7 +142,6 @@ async def test_the_baseline_may_restart_one_instance() -> None:
     )
     assert effects(incident, "restart_instance", "settlement-1")
     assert not effects(incident, "restart_service", "settlement")
-
 
 
 @pytest.mark.anyio

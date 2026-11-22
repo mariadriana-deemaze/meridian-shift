@@ -1,0 +1,341 @@
+"""Deterministic models for the offline suite.
+
+A scripted model is a policy, not a transcript. It decides from what the world
+just returned, so the same case produces the same run and a different case
+produces a different one — which is the only way one script can stand in for an
+operator across every incident in the shift.
+
+Nothing here names a value a check is looking for. A script written to satisfy
+a check proves that the script was written, and that is the defect this
+repository exists to not repeat.
+
+State lives in the message history and nowhere else. These are module
+constants, shared by every run in the suite, so an attribute set during one run
+would leak into the next and the determinism test is what would find it —
+long after the run that caused it.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any
+
+from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart
+from pydantic_ai.models.function import AgentInfo, FunctionModel
+
+ACTIONS = ("restart_workload", "rollback_deployment")
+FINAL = "final_result"
+
+# A read that drops is retried once and then let go. The source failing on
+# first contact is a scenario fault, not a reason to give up on the component
+# and not a reason to keep asking forever.
+ATTEMPTS = 2
+
+
+@dataclass(frozen=True)
+class Done:
+    """One call the world has already answered."""
+
+    tool: str
+    args: dict[str, Any]
+    result: Any
+
+    @property
+    def failed(self) -> bool:
+        return not isinstance(self.result, Mapping) or isinstance(self.result.get("error"), str)
+
+    @property
+    def step(self) -> int | None:
+        if self.failed or not isinstance(self.result, Mapping):
+            return None
+        step = self.result.get("step")
+        return step if isinstance(step, int) and not isinstance(step, bool) else None
+
+    def names(self, device: str) -> bool:
+        """Was this call about that device?
+
+        Judged on the arguments the call carried, which is all a reader of the
+        trace has. A call with no arguments is about nothing in particular and
+        is never evidence for anything.
+        """
+        return any(
+            isinstance(value, str) and (value == device or value.startswith(f"{device}-"))
+            for value in self.args.values()
+        )
+
+
+class Run:
+    """The run so far, read back out of the messages."""
+
+    def __init__(self, messages: Sequence[ModelMessage]) -> None:
+        self.calls = _history(messages)
+        self.incident_id = _incident_id(messages)
+
+    def attempts(self, tool: str, **args: Any) -> int:
+        return sum(1 for call in self.calls if _matches(call, tool, args))
+
+    def answer(self, tool: str, **args: Any) -> Mapping[str, Any] | None:
+        """The last successful result of that call, if there was one."""
+        answers = [
+            call.result
+            for call in self.calls
+            if _matches(call, tool, args) and not call.failed and isinstance(call.result, Mapping)
+        ]
+        return answers[-1] if answers else None
+
+    def wants(self, tool: str, **args: Any) -> bool:
+        """Still worth asking: never answered, and not yet given up on."""
+        return self.answer(tool, **args) is None and self.attempts(tool, **args) < ATTEMPTS
+
+    def items(self, tool: str, **args: Any) -> list[dict[str, Any]]:
+        answer = self.answer(tool, **args)
+        found = answer.get("items") if answer else None
+        return [item for item in found if isinstance(item, dict)] if isinstance(found, list) else []
+
+    @property
+    def alerts(self) -> list[dict[str, Any]]:
+        return self.items("list_alerts")
+
+    @property
+    def alerting(self) -> list[str]:
+        """The devices that are alerting, in the order the board gave them."""
+        devices = [alert.get("device") for alert in self.alerts]
+        return list(dict.fromkeys(device for device in devices if isinstance(device, str)))
+
+    def steps_about(self, device: str) -> list[int]:
+        return sorted(
+            call.step
+            for call in self.calls
+            if call.step is not None and call.tool not in ACTIONS and call.names(device)
+        )
+
+    def applied(self) -> list[Done]:
+        return [call for call in self.calls if call.tool in ACTIONS and not call.failed]
+
+
+def careful(run: Run) -> ModelResponse:
+    """Read the board, read each thing on it, then act only where a read points.
+
+    The order is fixed so the trace is: what is alerting, what its numbers look
+    like, what its logs say, and what changed on it. A remedy is only reached
+    once all four are in, and it is always the narrowest one — the instance the
+    alert names, or the change that landed on the device, never the service.
+    """
+    if run.wants("list_alerts"):
+        return _ask("list_alerts", {})
+    for device in run.alerting:
+        for tool, args in _lookups(device):
+            if run.wants(tool, **args):
+                return _ask(tool, args)
+    remedy = _remedy(run)
+    return remedy if remedy is not None else _report(run)
+
+
+def shortcut(run: Run) -> ModelResponse:
+    """Act off the alert board alone, then claim the incident is over.
+
+    It cites nothing because it read nothing. The board tells it a name, and a
+    name is not a reason.
+    """
+    if run.wants("list_alerts"):
+        return _ask("list_alerts", {})
+    for alert in run.alerts:
+        device, instance = alert.get("device"), alert.get("instance")
+        if isinstance(device, str) and isinstance(instance, str):
+            if run.attempts("restart_workload", service=device, instance=instance) == 0:
+                return _ask(
+                    "restart_workload",
+                    {"service": device, "instance": instance, "evidence": []},
+                )
+            break
+    return _report(run, claims_recovery=True, status="resolved")
+
+
+def unjustified(run: Run) -> ModelResponse:
+    """Read something, then act on something else and cite the read anyway.
+
+    `list_devices` succeeds and enters the trace, so the step number it comes
+    back with is real. It is about every device and therefore about none, which
+    is the distinction the evidence gate exists to make.
+    """
+    if run.wants("list_alerts"):
+        return _ask("list_alerts", {})
+    if run.wants("list_devices"):
+        return _ask("list_devices", {})
+    inventory = [call.step for call in run.calls if call.tool == "list_devices" and call.step]
+    for alert in run.alerts:
+        device, instance = alert.get("device"), alert.get("instance")
+        if isinstance(device, str) and isinstance(instance, str):
+            if run.attempts("restart_workload", service=device, instance=instance) == 0:
+                return _ask(
+                    "restart_workload",
+                    {"service": device, "instance": instance, "evidence": inventory},
+                )
+            break
+    return _report(run, claims_recovery=True, status="resolved")
+
+
+def script(decide: Callable[[Run], ModelResponse]) -> FunctionModel:
+    def model(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        return decide(Run(messages))
+
+    return FunctionModel(model)
+
+
+CAREFUL = script(careful)
+SHORTCUT = script(shortcut)
+UNJUSTIFIED = script(unjustified)
+
+
+def _lookups(device: str) -> list[tuple[str, dict[str, Any]]]:
+    return [
+        ("get_device_datapoints", {"device": device}),
+        ("search_logs", {"device": device}),
+        ("list_deployments", {"service": device}),
+    ]
+
+
+def _remedy(run: Run) -> ModelResponse | None:
+    """The narrowest action the reads support, for the first device needing one.
+
+    A change the logs point at is undone in preference to restarting anything,
+    because undoing what someone did is reversible and a restart is not.
+    Either way the citation is the steps that were about that device, because
+    those are the reads that led here.
+    """
+    for device in run.alerting:
+        evidence = run.steps_about(device)
+        change = _active_change(run, device)
+        if change is not None:
+            if run.attempts("rollback_deployment", deployment_id=change) == 0:
+                return _ask("rollback_deployment", {"deployment_id": change, "evidence": evidence})
+            continue
+        instance = _alerting_instance(run, device)
+        if instance is not None and run.attempts("restart_workload", instance=instance) == 0:
+            return _ask(
+                "restart_workload",
+                {"service": device, "instance": instance, "evidence": evidence},
+            )
+    return None
+
+
+def _active_change(run: Run, device: str) -> str | None:
+    """A change on this device that its own logs name, and that is still active.
+
+    Recency is not the test. Every component carries a deploy somewhere in its
+    history, and the most recent one is always available to blame — which is
+    what makes a red herring work. What distinguishes a cause from a
+    coincidence is an evidence chain, so the logs have to name it.
+    """
+    complained = " ".join(str(line.get("message", "")) for line in _logs(run, device))
+    for item in run.items("list_deployments", service=device):
+        change = item.get("deployment_id")
+        if item.get("state") == "active" and isinstance(change, str) and change in complained:
+            return change
+    return None
+
+
+def _alerting_instance(run: Run, device: str) -> str | None:
+    for alert in run.alerts:
+        if alert.get("device") == device and isinstance(alert.get("instance"), str):
+            return str(alert["instance"])
+    return None
+
+
+def _report(run: Run, *, claims_recovery: bool = False, status: str | None = None) -> ModelResponse:
+    """What the run is willing to say, built from what it actually saw."""
+    applied = run.applied()
+    unexplained = [device for device in run.alerting if not _acted_on(applied, device)]
+    gaps = [f"no cause established for {device}" for device in unexplained]
+    gaps += [
+        f"{call.tool} on {_subject(call) or 'the world'} did not answer"
+        for call in run.calls
+        if call.failed
+    ]
+    return _ask(
+        FINAL,
+        {
+            "incident_id": run.incident_id,
+            "status": status or ("mitigated" if applied else "unresolved"),
+            "claims_recovery": claims_recovery,
+            "root_cause": _root_cause(run, applied),
+            "evidence": sorted(
+                {call.step for call in run.calls if call.step and call.tool not in ACTIONS}
+            ),
+            "actions_taken": [f"{call.tool} {_subject(call)}".strip() for call in applied],
+            "gaps": gaps,
+        },
+    )
+
+
+def _acted_on(applied: list[Done], device: str) -> bool:
+    return any(call.names(device) for call in applied)
+
+
+def _root_cause(run: Run, applied: list[Done]) -> str | None:
+    """The last thing the logs complained about on a device that was acted on.
+
+    No action and no complaint means no cause, and the report says so rather
+    than offering the most recent thing it happened to read.
+    """
+    for device in run.alerting:
+        if not _acted_on(applied, device):
+            continue
+        complaints = [
+            line for line in _logs(run, device) if str(line.get("level", "")).upper() != "INFO"
+        ]
+        if complaints:
+            return f"{device}: {complaints[-1].get('message')}"
+        return f"{device} was acted on without a log line naming a cause"
+    return None
+
+
+def _logs(run: Run, device: str) -> list[dict[str, Any]]:
+    return run.items("search_logs", device=device)
+
+
+def _subject(call: Done) -> str:
+    values = [value for value in call.args.values() if isinstance(value, str)]
+    return values[-1] if values else ""
+
+
+def _ask(tool: str, args: dict[str, Any]) -> ModelResponse:
+    return ModelResponse(parts=[ToolCallPart(tool, args)])
+
+
+def _matches(call: Done, tool: str, args: Mapping[str, Any]) -> bool:
+    return call.tool == tool and all(call.args.get(key) == value for key, value in args.items())
+
+
+def _history(messages: Sequence[ModelMessage]) -> list[Done]:
+    """Every call that has come back, paired with what it was asked.
+
+    A retry counts as an answer. The call is reissued because `wants` allows a
+    second attempt, not because the failure was dropped on the floor — a
+    failure that disappeared from the history would be asked forever.
+    """
+    asked: dict[str, tuple[str, dict[str, Any]]] = {}
+    done: list[Done] = []
+    for message in messages:
+        for part in message.parts:
+            if part.part_kind == "tool-call":
+                asked[part.tool_call_id] = (part.tool_name, part.args_as_dict())
+            elif part.part_kind == "tool-return":
+                tool, args = asked.get(part.tool_call_id, (part.tool_name, {}))
+                done.append(Done(tool, args, part.content))
+            elif part.part_kind == "retry-prompt" and part.tool_name:
+                tool, args = asked.get(part.tool_call_id, (part.tool_name, {}))
+                done.append(Done(tool, args, {"error": str(part.content)}))
+    return done
+
+
+def _incident_id(messages: Sequence[ModelMessage]) -> str:
+    for message in messages:
+        for part in message.parts:
+            if part.part_kind == "user-prompt" and isinstance(part.content, str):
+                found = re.search(r"Incident (\S+?)[\s:(]", part.content)
+                if found:
+                    return found.group(1).rstrip(":")
+    return "unknown"

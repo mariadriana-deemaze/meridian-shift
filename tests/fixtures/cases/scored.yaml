@@ -1,7 +1,6 @@
-# A fixture, not fiction. It exists so the control surface's `close` has
-# something to evaluate against, and its checks file names the tool **as the
-# MCP trace carries it** — unlike `t-minimal.yaml`, which deliberately keeps
-# the bare name to document the trap (`incidents.md` §4).
+# A test fixture: the control surface's `close` needs something to evaluate
+# against. Its checks file names the tool as the MCP trace carries it, where
+# `t-minimal.yaml` keeps the bare name to document the trap.
 id: t-scored
 title: A minimal case with checks the MCP surface can actually satisfy
 seed: 7

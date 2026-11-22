@@ -1,11 +1,9 @@
-# A fixture, not fiction. The three scored incidents live in
-# `scenarios/day-one/cases/`; this one exists so `open_incident` has something
-# small and deterministic to open.
+# A test fixture: something small and deterministic for `open_incident` to
+# open. The three scored incidents live in `scenarios/day-one/cases/`.
 #
 # The filename is `minimal.yaml` and the id is `t-minimal` on purpose. The
 # checks lookup keys off the `id:`, never the filename, and
-# `test_the_incident_id_comes_from_the_case_not_the_filename` is what holds that
-# true.
+# `test_the_incident_id_comes_from_the_case_not_the_filename` holds that true.
 id: t-minimal
 title: A minimal case, for the session fixture only
 seed: 7

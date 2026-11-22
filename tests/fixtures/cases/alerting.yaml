@@ -1,0 +1,28 @@
+# A test fixture: the offline suite needs a case with work in it. An open alert
+# naming an instance, a metric worth reading, a log line naming a cause.
+#
+# It has no checks file. Scoring a case against the script that drives it would
+# only score the script.
+id: t-alerting
+title: One alerting instance with a cause in its logs
+seed: 11
+start_time: "09:00"
+warmup_ticks: 5
+incident:
+  id: INC-T004
+  summary: "Settlement is slowing down and settlement-1 is climbing on memory."
+alerts:
+  - {at: 2, rule: memory_pressure, component: settlement, instance: settlement-1}
+faults:
+  - {type: resource, at: 1, instance: settlement-1, resource: memory, start_value: 88, rate: 0.6}
+# The source drops the first metrics call, retryable. The key is the name the
+# call is traced under, which is how `_run` looks it up; `read_metrics` here
+# would match nothing and the drop would never happen.
+tools:
+  monitoring.get_device_datapoints:
+    fail_calls: [1]
+logs:
+  - at: 3
+    component: settlement
+    level: WARN
+    message: "batch job reconcile-nightly still holding connections past its window"
