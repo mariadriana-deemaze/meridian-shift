@@ -17,6 +17,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from fastmcp import FastMCP
 from pydantic_ai.mcp import MCPToolset
 from pydantic_ai.tools import RunContext
 
@@ -123,6 +124,18 @@ def toolsets_for(
             process_tool_call=_mirroring(name, mirror),
         )
         for name, endpoint in servers.items()
+    ]
+
+
+def local_toolsets(servers: Mapping[str, FastMCP], mirror: TraceMirror) -> list[MCPToolset[Any]]:
+    """The same toolsets in one process, for the offline path.
+
+    No endpoint and no token, because there is nothing to present them to. The
+    mirror still fills, so the gates still have evidence to read.
+    """
+    return [
+        MCPToolset(server, id=name, process_tool_call=_mirroring(name, mirror))
+        for name, server in servers.items()
     ]
 
 

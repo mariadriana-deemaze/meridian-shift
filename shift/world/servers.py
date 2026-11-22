@@ -98,9 +98,24 @@ def build_http_servers(incident: Incident, tokens: dict[str, str]) -> dict[str, 
     They share `incident.tools`, so they share one simulator and one trace: a
     restart through `deployments` moves the metrics `monitoring` returns.
     """
-    servers = {}
-    for name, (build, _) in VENDOR_SERVERS.items():
-        server = build(incident.tools, auth=verifier_for(incident, name, tokens))
-        server.add_middleware(TraceStamp(incident.tools))
-        servers[name] = server
-    return servers
+    return {
+        name: _stamped(build, incident.tools, verifier_for(incident, name, tokens))
+        for name, (build, _) in VENDOR_SERVERS.items()
+    }
+
+
+def build_local_servers(tools: MeridianTools) -> dict[str, FastMCP]:
+    """The same three servers in one process, for the offline path.
+
+    No transport, so no credential: the scope check a token carries is control
+    4, and control 4 is a property of being reached over a network. What the
+    offline path keeps is the trace, the step numbers and every control that
+    runs before the call leaves.
+    """
+    return {name: _stamped(build, tools, None) for name, (build, _) in VENDOR_SERVERS.items()}
+
+
+def _stamped(build: Callable[..., FastMCP], tools: MeridianTools, auth: Any) -> FastMCP:
+    server = build(tools, auth=auth)
+    server.add_middleware(TraceStamp(tools))
+    return server
