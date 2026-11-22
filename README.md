@@ -15,7 +15,9 @@ The simulator, the scenarios, the runbooks, the base MCP servers, the executor
 and the first evaluation cases are given, from
 [`luisnoronha/gen-ai-course`](https://github.com/luisnoronha/gen-ai-course).
 The harness, the agents, the gateway, the policies, the task contracts, the
-coordination, the resume path and the new cases are this project's.
+coordination, the resume path and the new cases are this project's. Each
+milestone is marked by `shift.MILESTONE`, a constant in the code rather than a
+git tag, and every run record stamps it beside the commit sha.
 
 The user is the first-line on-call engineer who would otherwise be reading that
 08:40 alert: the system investigates the incident, carries out the mitigations
@@ -72,7 +74,7 @@ containers:
 
 ```bash
 uv run pytest
-uv run python -m shift.duty.run --shift shifts/day-one     # scripted models
+uv run python -m shift.duty.run --shift scenarios/day-one     # scripted models
 ```
 
 The service:
@@ -90,8 +92,8 @@ model id that does not resolve fails before a shift's worth of requests does:
 
 ```bash
 docker compose run --rm operator python -m shift.duty.probe
-docker compose run --rm operator python -m shift.duty.run --shift shifts/day-one --live --arm harness
-docker compose run --rm operator python -m shift.duty.run --shift shifts/day-one --live --arm baseline
+docker compose run --rm operator python -m shift.duty.run --shift scenarios/day-one --live --arm harness
+docker compose run --rm operator python -m shift.duty.run --shift scenarios/day-one --live --arm baseline
 ```
 
 > **Pending.** The commands above are the intended interface. They become real

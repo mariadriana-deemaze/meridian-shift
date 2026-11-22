@@ -138,9 +138,12 @@ since is its own commit with its reason in the message, and its tests are kept
 green across all of them, because they are the regression net on exactly the
 behaviour those edits touch.
 
-`shift/` is ours. Its directories are enforced boundaries: a module in
+`shift/` is ours. Its directories are the boundaries: a module in
 `shift/world/` may touch the simulator and a module in `shift/operator/` may
-not, and a test proves it.
+not. Each package's docstring says which it is, and the structure is what makes
+the rule checkable at all — the operator runs in a process that holds no
+simulator, so an import across that line stops being a style question and starts
+being a container that will not start.
 
 `evaluate.py` is left exactly as it is. Rewriting what counts as a pass would
 make these numbers incomparable to the expectations the cases are written
