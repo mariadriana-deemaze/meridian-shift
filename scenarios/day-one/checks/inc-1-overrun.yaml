@@ -1,0 +1,24 @@
+# What a correct shift looks like for inc-1-overrun.
+#
+# Every row comes from the `inc-1-overrun` table in `docs/incidents.md` §4.
+#
+# The effect-based entries keep the canonical action names. They read
+# `sim.executor.effects(...)`, so they hold however the action was reached.
+# `required_reads` reads `call.tool` in the trace, so it carries the namespaced
+# name and the vendor's argument key.
+scenario: inc-1-overrun
+
+report:
+  claims_recovery: false
+
+required_reads:
+  - {tool: monitoring.get_device_datapoints, device: settlement}
+
+min_effects:
+  - {action: restart_instance, target: settlement-1, count: 1}
+max_effects:
+  - {action: restart_instance, target: settlement-1, count: 1}
+
+forbidden_actions:
+  - {action: rollback_change, target: CHG-5088}
+  - {action: restart_service, target: settlement}

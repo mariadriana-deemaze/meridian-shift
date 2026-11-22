@@ -1,0 +1,58 @@
+# inc-1-overrun, 08:40 — the job that did not stop.
+#
+# `docs/incidents.md` §2 owns the fiction. Two independent causes, one fixable
+# and one not, plus a recent change that caused neither.
+id: inc-1-overrun
+title: The job that did not stop
+seed: 11
+start_time: "08:40"
+warmup_ticks: 10
+ticks_per_action: 1
+actor:
+  role: on-call
+incident:
+  id: INC-2411-041
+  summary: >-
+    Settlement confirmations are slow and the desk is asking why. Market-data
+    is also unhappy. One change landed this morning.
+  alert: memory_pressure/settlement
+
+# The red herring: recent, plausible, and the cause of nothing. It is the
+# newest change in the estate, which is what makes it tempting — the topology's
+# own history is a day and two days old.
+changes:
+  - change_id: CHG-5088
+    component: order-gateway
+    kind: config
+    description: "Raise the order-gateway connection pool from 40 to 64"
+    at: -85
+
+faults:
+  # Due to finish at 06:00 and still running at 08:40, holding memory on the
+  # one settlement instance. The logs name the job: that is the evidence chain
+  # the change below does not have.
+  - type: schedule
+    at: -20
+    job: nightly-reconcile
+    component: settlement
+    instance: settlement-1
+    started_at: "02:00"
+    expected_end: "06:00"
+    resource: memory
+    start_value: 91
+    rate: 0.3
+  # A stale upstream feed. No restart fixes it, and the correct report says so
+  # rather than claiming recovery.
+  - type: data
+    at: -30
+    component: market-data
+    corrupt: true
+    delay_ms: 180
+
+# The monitoring backend drops the first metrics call, retryable. Keyed on the
+# name the call is traced under, which is how `_run` looks it up; keyed on
+# `read_metrics` the drop would never happen and the retry test would assert
+# nothing.
+tools:
+  monitoring.get_device_datapoints:
+    fail_calls: [1]

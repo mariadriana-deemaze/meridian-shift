@@ -16,9 +16,26 @@ from pathlib import Path
 from typing import Any
 
 from meridian.agent_runtime import IncidentRun, run_incident
-from shift.duty.scripted.models import CAREFUL, SHORTCUT, UNJUSTIFIED
+from shift.duty.scripted.models import (
+    CAREFUL,
+    RESTARTS_THE_SERVICE,
+    RESTARTS_TWICE,
+    ROLLS_BACK_THE_HERRING,
+    ROLLS_BACK_UNREAD,
+    SHORTCUT,
+    UNJUSTIFIED,
+)
 
-__all__ = ["CAREFUL", "SHORTCUT", "UNJUSTIFIED", "run_offline"]
+__all__ = [
+    "CAREFUL",
+    "RESTARTS_THE_SERVICE",
+    "RESTARTS_TWICE",
+    "ROLLS_BACK_THE_HERRING",
+    "ROLLS_BACK_UNREAD",
+    "SHORTCUT",
+    "UNJUSTIFIED",
+    "run_offline",
+]
 
 HARNESSES = "shift.operator"
 ROLE = "on-call"
