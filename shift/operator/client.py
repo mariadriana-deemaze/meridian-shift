@@ -35,6 +35,11 @@ class MirroredCall:
     tool: str
     args: dict[str, Any]
     failed: bool
+    # What it answered. Kept because a call's subject is not always in its
+    # arguments: `get_alert(alert_id=...)` names the device it concerns only
+    # here, and a gate that cannot see this refuses the most on-point read in
+    # the trace.
+    result: Mapping[str, Any] | None = None
 
 
 @dataclass
@@ -61,7 +66,13 @@ class TraceMirror:
         if not isinstance(step, int) or isinstance(step, bool):
             return
         self.calls.append(
-            MirroredCall(step, tool, dict(args), failed=isinstance(result.get("error"), str))
+            MirroredCall(
+                step,
+                tool,
+                dict(args),
+                failed=isinstance(result.get("error"), str),
+                result=result,
+            )
         )
 
     def step_for(self, tool: str, args: Mapping[str, Any]) -> int | None:
