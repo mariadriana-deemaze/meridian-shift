@@ -134,9 +134,9 @@ Two packages sit at the root, so the provenance is visible in the tree.
 tests, and stays a library with no HTTP, no services and no knowledge of ours.
 It arrived in the first commit, which touches `meridian/` and nothing else, so
 `git log -- meridian/` is the whole answer to what changed in it. Every edit
-since is its own commit with its reason in the message, reviewed against the
-source: the simulator ships with tests, but they read their cases from the
-course archive rather than from this repository, so they are not run here.
+since is its own commit, reviewed against the source: the simulator ships with
+tests, but they read their cases from the course archive rather than from this
+repository, so they are not run here.
 
 `shift/` is ours. Its directories are the boundaries: a module in
 `shift/world/` may touch the simulator and a module in `shift/operator/` may
