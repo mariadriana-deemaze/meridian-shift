@@ -1,0 +1,33 @@
+# Local hooks only, and no network in any of them.
+#
+# Nothing here may start a live model run. The offline suite needs no key, no
+# containers and no network, which is what makes it safe to run on every push;
+# a paid run is manual and is the author's to start. `pass_filenames: false`
+# keeps pytest from being handed the staged file list and running a subset.
+
+repos:
+  - repo: local
+    hooks:
+      - id: ruff-check
+        name: ruff check
+        entry: uv run ruff check --force-exclude
+        language: system
+        types_or: [python, pyi]
+        require_serial: true
+
+      - id: ruff-format
+        name: ruff format
+        entry: uv run ruff format --force-exclude
+        language: system
+        types_or: [python, pyi]
+        require_serial: true
+
+      # Pre-push, not pre-commit. The suite is a few seconds today and will not
+      # stay that way, and a commit is the wrong place to pay for it.
+      - id: pytest
+        name: pytest (offline, no key, no network)
+        entry: uv run pytest
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [pre-push]

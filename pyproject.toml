@@ -35,3 +35,46 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["meridian", "shift"]
+
+# --- Quality gates -------------------------------------------------------
+# `meridian/` is given code and is excluded from all three tools. Lint
+# findings in it are not ours to fix, and reformatting it would destroy the
+# provenance claim that `git log -- meridian/` is the whole answer to what
+# changed. Its tests are the one exception: pytest collects them, because they
+# are the regression net on the behaviour our edits touch.
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+# `*.md` is not tidiness. Ruff formats Python inside Markdown fences, and the
+# working documents under `docs/` are full of illustrative snippets that are
+# deliberately incomplete. Without this, `ruff format` rewrites the plan.
+extend-exclude = ["meridian", "*.md"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "RUF"]
+
+[tool.pyright]
+include = ["shift", "tests"]
+exclude = ["meridian", ".venv", "**/__pycache__"]
+pythonVersion = "3.12"
+typeCheckingMode = "standard"
+# The three places where a wrong type is a wrong refusal: a control that
+# returns the wrong shape, a gate that compares the wrong field, or a policy
+# that reads the wrong argument all fail by allowing something.
+strict = [
+    "shift/operator/contracts",
+    "shift/operator/gates",
+    "shift/gateway",
+]
+
+# `meridian/tests` is added to `testpaths` by `01-scaffold/06`, in the same
+# commit that retargets the case paths it resolves against the course archive's
+# layout. Listing it before then cannot be made green: `--ignore` on the
+# directory does not suppress collection when `testpaths` names it as a root,
+# and `--ignore` on the file leaves pytest with nothing to collect, which is
+# exit 5. Collecting it is still deliberate, just not yet.
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["live: hits a paid model; excluded by default"]
+addopts = "-q -m 'not live'"
