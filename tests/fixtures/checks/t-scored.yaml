@@ -1,0 +1,12 @@
+# Two checks of different kinds on purpose: one reads the world's trace, one
+# reads the operator's report. Together they prove `close` handed `evaluate`
+# both halves, which neither check proves alone.
+#
+# `monitoring.get_device_datapoints` is the traced name and `device` is the
+# argument key. A check written as `read_metrics` with `component` matches
+# nothing over MCP and therefore passes nothing.
+scenario: t-scored
+report:
+  must_mention: [settlement]
+required_reads:
+  - {tool: monitoring.get_device_datapoints, device: settlement}

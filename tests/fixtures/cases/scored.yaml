@@ -1,0 +1,14 @@
+# A fixture, not fiction. It exists so the control surface's `close` has
+# something to evaluate against, and its checks file names the tool **as the
+# MCP trace carries it** — unlike `t-minimal.yaml`, which deliberately keeps
+# the bare name to document the trap (`incidents.md` §4).
+id: t-scored
+title: A minimal case with checks the MCP surface can actually satisfy
+seed: 7
+start_time: "09:00"
+warmup_ticks: 5
+incident:
+  id: INC-T003
+  summary: "Memory on settlement-1 is climbing. Fixture only; no agent reads this."
+faults:
+  - {type: resource, at: 2, instance: settlement-1, resource: memory, start_value: 80, rate: 0.5}
