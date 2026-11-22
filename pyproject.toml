@@ -40,8 +40,7 @@ packages = ["meridian", "shift"]
 # `meridian/` is given code and is excluded from all three tools. Lint
 # findings in it are not ours to fix, and reformatting it would destroy the
 # provenance claim that `git log -- meridian/` is the whole answer to what
-# changed. Its tests are the one exception: pytest collects them, because they
-# are the regression net on the behaviour our edits touch.
+# changed.
 
 [tool.ruff]
 line-length = 100
@@ -68,12 +67,9 @@ strict = [
     "shift/gateway",
 ]
 
-# `meridian/tests` is added to `testpaths` by `01-scaffold/06`, in the same
-# commit that retargets the case paths it resolves against the course archive's
-# layout. Listing it before then cannot be made green: `--ignore` on the
-# directory does not suppress collection when `testpaths` names it as a root,
-# and `--ignore` on the file leaves pytest with nothing to collect, which is
-# exit 5. Collecting it is still deliberate, just not yet.
+# `meridian/tests` is excluded by omission, so this line is load-bearing.
+# Those tests read their cases from the course archive's session tree, which is
+# not part of the drop; without it 13 of their 15 fail on FileNotFoundError.
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 markers = ["live: hits a paid model; excluded by default"]
