@@ -14,7 +14,7 @@ from typing import Any
 from meridian import rules
 from meridian.actions import ActionExecutor
 from meridian.clock import SimClock, parse_hhmm
-from meridian.faults import ChangeFault, Fault, NoiseFault, build_fault
+from meridian.faults import ChangeFault, Fault, NoiseFault, ScheduleFault, build_fault
 from meridian.model import Change, ExchangeState, load_topology
 from meridian.scenarios import Scenario, load_scenario
 from meridian.signals import AlertStore, LogStore, MetricStore, TicketStore
@@ -81,6 +81,7 @@ class Simulator:
         self._apply_noise(tick)
 
         self.logs.generate(state, self.clock, self._active_reasons())
+        self._log_overruns()
         for entry in self.scenario.logs:
             if entry["at"] == tick:
                 self.logs.add(state, self.clock, entry["component"], entry.get("level", "INFO"), entry["message"], entry.get("instance"))
@@ -94,6 +95,18 @@ class Simulator:
                 for effect in fault.effects:
                     reasons[effect.component] = effect.reason
         return reasons
+
+    def _log_overruns(self) -> None:
+        """Let an overrunning job write its own log lines (shift plan edit 2).
+
+        Logs only. The pressure a `ScheduleFault` carries is applied by
+        `rules.step`, which dispatches on `ResourceFault` and needs nothing
+        from here. The logs have no such path: `logs.generate` takes only
+        `reasons`, and `_active_reasons` fills that from change faults.
+        """
+        for fault in self.faults:
+            if isinstance(fault, ScheduleFault) and fault.is_active(self.state):
+                fault.log(self.logs, self.state, self.clock)
 
     def _apply_noise(self, tick: int) -> None:
         for fault in self.faults:
