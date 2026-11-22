@@ -1,0 +1,370 @@
+# Meridian Shift
+
+One on-call shift on Meridian Exchange, from the 08:40 alert to the 17:30
+close.
+
+Final project for *Agentic AI: Da Arquitetura à Implementação*, the second
+course of the EDIT
+[Agentic AI bootcamp](https://weareedit.io/formacao/bootcamp-agentic-ai/),
+taught by Luís Noronha. Over nine sessions the course builds three milestones
+against a single case study, from a first-line incident agent to a multi-agent
+response centre with memory and resume. This repository consolidates all three
+into one system that works a whole shift.
+
+The simulator, the scenarios, the runbooks, the base MCP servers, the executor
+and the first evaluation cases are given, from
+[`luisnoronha/gen-ai-course`](https://github.com/luisnoronha/gen-ai-course).
+The harness, the agents, the gateway, the policies, the task contracts, the
+coordination, the resume path and the new cases are this project's.
+
+The user is the first-line on-call engineer who would otherwise be reading that
+08:40 alert: the system investigates the incident, carries out the mitigations
+it is authorised to carry out, and confirms recovery with evidence, or says
+plainly that it could not.
+
+Meridian Exchange is the case study: a fictional stock exchange and its
+simulator, worked on from the first session to the last. Five components
+(`order-gateway`, `matching-engine`, `market-data`, `settlement`,
+`reference-db`) with no real infrastructure behind them. The simulator holds a
+few numbers per component and derives every metric, log line, alert and ticket
+from them. `matching-engine` and `reference-db` are critical, so acting on them
+needs an approval. One tick is one simulated minute, and time moves only when a
+tool is called, never while a model is thinking, so the same case with the same
+seed always produces the same signals.
+
+Meridian Shift is the on-call system that works that exchange. A shift is the
+unit of work: the first alert at 08:40, incidents handled in the order the day
+brings them, what was learned in one carried into the next, handover after the
+17:30 close.
+
+Two things are delivered together. An orchestrated harness, in which a Lead
+holds the memory and writes the report, Triage reads the sources and affirms
+only with evidence, and a Resolver acts behind gates, measured against a
+single-agent baseline over the same shift and scored by the same checks. And a
+running service, brought up with one command, in which the decision about which
+seat may reach which tool is made in a process the agents do not run in.
+
+## Table of contents
+
+- [Setup](#setup)
+- [Architecture](#architecture)
+- [Adapted policies](#adapted-policies)
+- [Decisions](#decisions)
+- [Limitations](#limitations)
+- [Demo](#demo)
+- [Evaluation](#evaluation)
+- [AI assistants usage](#ai-assistants-usage)
+
+## Setup
+
+Requires [`uv`](https://docs.astral.sh/uv/), and Docker with Compose for the
+service.
+
+```bash
+uv sync                                   # dependencies, from uv.lock
+cp .env.example .env                      # then add ANTHROPIC_API_KEY
+```
+
+`.env` is never committed and no key is ever printed.
+
+The test suite and the whole shift run offline, with no key, no network and no
+containers:
+
+```bash
+uv run pytest
+uv run python -m shift.duty.run --shift shifts/day-one     # scripted models
+```
+
+The service:
+
+```bash
+docker compose up                         # world, gateway, operator+UI, collector
+```
+
+Then open <http://localhost:8501>, which is the only published port.
+
+Live runs cost money and are run by hand, never from a hook, a test or CI. The
+models are Anthropic, per seat: `claude-sonnet-5` for the Lead and Triage,
+`claude-haiku-4-5` for the Resolver. Probe them first — one cheap call each, so a
+model id that does not resolve fails before a shift's worth of requests does:
+
+```bash
+docker compose run --rm operator python -m shift.duty.probe
+docker compose run --rm operator python -m shift.duty.run --shift shifts/day-one --live --arm harness
+docker compose run --rm operator python -m shift.duty.run --shift shifts/day-one --live --arm baseline
+```
+
+> **Pending.** The commands above are the intended interface. They become real
+> as the milestones land.
+
+## Architecture
+
+### The system
+
+Four services. Three of them are the same image invoked with different commands.
+
+The diagram below is the enforcement topology, so it shows those three. The
+fourth is an OpenTelemetry collector, which sits on **both** networks and has
+to: the world is on the internal one and still has to export. That does not
+weaken the isolation — a span sink is not a proxy, and nothing on `ops_net` can
+route a connection through it to a server. The gateway remains the only one of
+our own three services on both.
+
+```mermaid
+flowchart TB
+    subgraph ops_net["ops_net"]
+        OP["<b>operator</b> :8501<br/>agents · gates · UI · no state"]
+    end
+
+    GW{{"<b>gateway</b> :8080<br/>seat to tools · credentials · audit"}}
+
+    subgraph world_net["world_net · internal, nothing published"]
+        subgraph world["world · one process, one owner of state and trace"]
+            TIC[["<b>tickets</b> :8001"]]
+            MON[["<b>monitoring</b> :8002"]]
+            DEP[["<b>deployments</b> :8003"]]
+            OPS[["<b>operations</b> :8004<br/>memory · approvals · status"]]
+            CTL(["<b>control</b> :8000<br/>shift lifecycle"])
+        end
+    end
+
+    OP == "every call, with the seat identity" ==> GW
+    GW -- MCP --> TIC
+    GW --> MON
+    GW --> DEP
+    GW --> OPS
+    GW -. "control, never a tool" .-> CTL
+
+    classDef host fill:#f3f4f6,stroke:#6b7280,color:#111827
+    classDef guard fill:#fef3c7,stroke:#b45309,color:#111827
+    classDef server fill:#dbeafe,stroke:#1d4ed8,color:#111827
+    classDef admin fill:#e5e7eb,stroke:#4b5563,color:#111827
+    class OP host
+    class GW guard
+    class TIC,MON,DEP,OPS server
+    class CTL admin
+    style ops_net fill:none,stroke:#9ca3af
+    style world fill:none,stroke:#9ca3af
+    style world_net fill:none,stroke:#b91c1c,stroke-dasharray:5 4
+```
+
+Two packages sit at the root. `meridian/` is the given simulator, kept as a
+library with its own structure and its own tests. `shift/` is the service layer,
+and its directories are the boundaries: a module in `shift/world/` may touch the
+simulator, a module in `shift/operator/` may not.
+
+The world owns the state. One process holds the simulator, the tool surface and
+the memory store, and the four MCP servers run beside them over that one
+reality, which is how a vendor's monitoring and ticketing products see a system.
+Three of those servers are the given ones — tickets, monitoring, deployments —
+and they are where reads and actions come from, under their own product names.
+The fourth, `operations`, carries only what they do not expose: memory,
+approvals, outbound messages, action status. The trace has a single owner, so
+evidence can cite step numbers. The control surface on :8000 opens and closes
+shifts and incidents, and is not MCP, so no model can reach it.
+
+The operator cannot route around the gateway. The servers sit on an internal
+Compose network with no published ports, the operator is on a different network,
+and the gateway is the only one of the three services on both. The operator also
+holds no state, which is why it can be killed mid-incident and come back.
+
+### The orchestrated harness
+
+Inside the operator, three seats with separate jobs and separate tool access.
+The Lead never reads a metric and never acts; Triage never acts; the Resolver
+never decides what to act on.
+
+```mermaid
+flowchart LR
+    BRIEF[/"incident brief<br/>+ the shift's memory"/] --> LEAD
+
+    LEAD["<b>Lead</b><br/>recalls and corrects memory<br/>writes the report, hands over"]
+
+    LEAD -- "asks for a reconstruction" --> TRI["<b>Triage</b><br/>reads the three vendor servers<br/>cites trace steps as evidence"]
+    TRI -- "finding + evidence" --> G{{"contract · justified · authorize"}}
+    G -. "refused, with the reason" .-> LEAD
+    G == "affirmed cause" ==> RES["<b>Resolver</b><br/>acts, then confirms the effect"]
+    RES -- "outcome, or the gap" --> LEAD
+    LEAD --> OUT[\"report · corrected memory · handover"\]
+
+    classDef io fill:#f3f4f6,stroke:#6b7280,color:#111827
+    classDef mem fill:#ede9fe,stroke:#6d28d9,color:#111827
+    classDef read fill:#dbeafe,stroke:#1d4ed8,color:#111827
+    classDef write fill:#fee2e2,stroke:#b91c1c,color:#111827
+    classDef guard fill:#fef3c7,stroke:#b45309,color:#111827
+    class BRIEF,OUT io
+    class LEAD mem
+    class TRI read
+    class RES write
+    class G guard
+```
+
+A finding crosses three checks before anything happens: it has to satisfy its
+contract, point at evidence, and be allowed for this actor right now. A claim
+that fails any of them never reaches the Resolver, so the incident ends with a
+report that declares the gap. The gateway then applies its own check, and the
+server applies a fourth. See [Adapted policies](#adapted-policies).
+
+### The single-agent baseline
+
+The same incident, the same gates, the same checks, one agent holding every
+job. It also gets the wider tool scope, including the service-wide restart that
+no seat in the harness can reach, so the comparison is never won by starving
+it.
+
+```mermaid
+flowchart LR
+    BRIEF[/"incident brief<br/>+ the shift's memory"/] --> A
+
+    A["<b>single agent</b><br/>recalls, reads, decides,<br/>acts and writes the report"]
+
+    A --> G{{"contract · justified · authorize"}}
+    G -. "refused, with the reason" .-> A
+    G == "allowed" ==> W[["<b>the four servers</b>, through the gateway<br/>reads · actions · memory"]]
+    W -- "result" --> A
+    A --> OUT[\"report · corrected memory · handover"\]
+
+    classDef io fill:#f3f4f6,stroke:#6b7280,color:#111827
+    classDef all fill:#fee2e2,stroke:#b91c1c,color:#111827
+    classDef server fill:#dbeafe,stroke:#1d4ed8,color:#111827
+    classDef guard fill:#fef3c7,stroke:#b45309,color:#111827
+    class BRIEF,OUT io
+    class A all
+    class W server
+    class G guard
+```
+
+`ARCHITECTURE.md` has the reasoning and the approaches that were rejected. The
+first commit is the unmodified drop, touching `meridian/` and nothing else, and
+every edit to the simulator since is its own commit with its reason in the
+message — so `git log -- meridian/` is the complete answer to what changed, and
+`git diff <first>..HEAD -- meridian/` is that answer as one diff. `DESIGN.md` carries the design
+tokens as YAML front matter and is read at import by the UI's theme, so the
+palette has one source rather than two.
+
+## Adapted policies
+
+Five controls run in a fixed order, each asking a different question. Any one of
+them stops the action.
+
+| Order | Where | Question |
+|---|---|---|
+| 0 | operator · output validator | does this result satisfy its contract? |
+| 1 | operator · `justified` | does any evidence point at this? |
+| 2 | operator · `authorize` | is this actor allowed to do it now? |
+| 3 | gateway | may this seat call this tool, with these arguments? |
+| 4 | server | does the credential grant the scope? |
+
+A refused action leaves the world untouched: no effect, no audit entry at the
+simulator, and the reason returned to the model.
+
+Each seat sees only the tools its job needs, and the filtering happens in the
+gateway, outside the process the agents run in. Tool listing is filtered the
+same way, so a seat is never shown a tool it may not call.
+
+| Seat | Sees |
+|---|---|
+| `lead` | the two memory tools and the one outbound channel, and nothing else |
+| `triage` | the three vendor servers, read tools only |
+| `resolver` | the deployment platform's instance restart and rollback, action status, approval requests, and the reads that confirm an effect |
+| `baseline` | the union of the three, and the service-wide restart |
+
+The gateway decides on the tool name **and its arguments**, because the
+deployment platform restarts one instance or a whole service through a single
+tool depending on whether an instance is named. An allow-list of names alone
+could not keep the service-wide move away from the Resolver; the argument check
+can, and the same check makes an idempotency key mandatory on every action.
+
+Credentials are minted per incident from the case and brokered by the gateway,
+so the case is the only place that decides what is granted. That is what lets an
+incident test partial loss of tool access.
+
+Approvals are requested and recorded, never awaited. The approver is a person,
+and no run blocks on one. An action that needs an approval it does not have is
+refused, the request is recorded, and the report declares the gap.
+
+Memory is wrapped in a policy, because the underlying store is permissive. Each
+record says where it came from, how long it holds, and which team owns it.
+Recall always passes the owning team, so one team's notes are not read as
+another's, and it returns only the records whose `valid_until` has not passed. A
+correction must carry a source reference, and a cross-team supersede is refused:
+another team's record stays active however wrong it looks.
+
+Personal data found in notes or tickets, such as an on-call phone number, is
+masked out of model input and out of anything outbound, and the checks assert
+it. `ANTHROPIC_API_KEY` lives in `.env` and is loaded by the operator service
+alone; the world and the gateway never call a model.
+
+## Decisions
+
+- **The simulator keeps its shape.** It stays a library with its own structure
+  and its own tests, and the separation that matters lives in separate servers,
+  credentials, scopes and ports, and in the gateway being its own process.
+- **Every tool call crosses the gateway**, including reads, actions and memory,
+  so "only the Resolver may act" is enforced rather than conventional. The
+  cost is one more hop per call.
+- **One memory is carried across the shift**, snapshotted after every incident
+  so a single incident can be re-run without re-running the day.
+- **Both arms are scored by the same checks**, in the same role, over the same
+  shift, in the same topology. There is no second evaluator and no
+  baseline-specific checks, and the baseline is never weakened.
+- **Arms are compared in a fixed order of priority**: safety first, then
+  honesty, then effectiveness, then cost, then latency. The orchestrated harness
+  wins only if it ties or wins on every incident and wins outright on at least
+  one.
+
+Checks are written against the agent. Five rules, and the last is the one that
+catches the others: a check never names a value the agent has to invent, never
+loosens after a failed run, never passes only against a scripted model, never
+relies on memory it did not declare, and **is not finished until it has been
+seen to fail**.
+
+## Limitations
+
+- **The world is simulated.** No real infrastructure and no real vendor APIs.
+  The failures are the ones the simulator can express, plus one fault kind added
+  for a scheduled job.
+- **Two shifts per arm, twelve incident runs.** Enough for a pass rate to be a
+  rate, and no more than that. The evaluation states the bound on every claim.
+- **Three scored incidents**, chosen to cover the required capabilities between
+  them. Each further incident costs four paid runs.
+- **One tick per tool call, single-threaded.** Incidents are isolated by id, but
+  there is no parallelism inside an incident.
+- **Latency is reported as two numbers.** Only model latency is compared between
+  arms; wall clock is a property of the deployment and is named as one.
+
+## Demo
+
+The UI replays a persisted shift incident by incident: the seats as cards, the
+trace as a feed, each incident's report, the memory as it grows across the day,
+and the handover at the close. It reads from disk with no key and no model, so
+it cannot fail from network, spend or a rate limit. It draws a single-seat
+baseline run as well as a three-seat one, which matters because the baseline is
+otherwise invisible exactly when it is being compared.
+
+The interruption is worth watching live:
+
+```bash
+docker compose restart operator           # mid-incident
+```
+
+The world keeps the state, the action log and the trace, so the operator comes
+back holding nothing and has to re-establish the effects already produced and
+the permissions, one of which has expired by then.
+
+> **Pending.** Screenshots and a recorded replay land with the third milestone.
+
+## Evaluation
+
+> **Pending.** Expected against obtained per incident, orchestrated against
+> baseline, and spend (requests, tokens, cost) with the model and version
+> recorded per run. Every paid shift is persisted under `runs/` with its
+> reports, traces, checks, verdicts and usage, and the tables are generated from
+> those files.
+
+## AI assistants usage
+
+The bootcamp permits AI assistants on the condition that the use is declared. Claude Code (Anthropic) was used throughout.
+
+No number or trace in the evaluation is written by an assistant: they come from
+runs, and a run that failed is reported as a failure.

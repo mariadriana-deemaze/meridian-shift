@@ -1,0 +1,30 @@
+# Editor and operating-system files
+.DS_Store
+.vscode/
+
+# Untracked files and directories.
+.**/
+.**.json
+**.jsonc
+docs/**
+
+# Markdown is local by default; each document that ships is un-ignored by the
+# commit that creates it, never before.
+**.md
+!README.md
+!ARCHITECTURE.md
+
+# Secrets and local configuration
+.env*
+!.env.example
+
+# Python environments and generated files
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+
+# Local run outputs. `runs/*` and not a bare `runs/`, because a bare directory
+# pattern ignores the marker inside it and the directory never gets tracked.
+# `!runs/.gitkeep` lands with the marker itself.
+runs/*

@@ -1,0 +1,37 @@
+[project]
+name = "meridian-shift"
+version = "0.1.0"
+description = "An on-call shift over the Meridian Exchange simulator: an orchestrated harness and a single-agent baseline, scored by the same checks"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    # >=2.70 is a floor with a reason, and the reason is the only thing that
+    # stops someone relaxing it. `anthropic` 2.8.0 turned `BetaMessageParam`
+    # into a Union, and pydantic-ai up to 2.58 instantiates it — so every live
+    # Anthropic call died in message mapping with
+    # `TypeError: Cannot instantiate typing.Union`. From 2.70 that name is only
+    # an annotation. Offline runs never reach that code, so the whole suite was
+    # green while no paid run could have worked. `python -m shift.duty.probe`
+    # is what catches this class of failure before the money is spent.
+    "pydantic-ai-slim[anthropic,mcp]>=2.70",
+    "fastmcp-slim[server]>=4.1",
+    "pydantic>=2.0.0",
+    "python-dotenv>=1.0.0",
+    "pyyaml>=6.0",
+    "streamlit>=1.40.0",
+]
+
+[dependency-groups]
+dev = [
+    "pre-commit>=4.0",
+    "pyright>=1.1.390",
+    "pytest>=8.0",
+    "ruff>=0.8",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["meridian", "shift"]

@@ -1,0 +1,18 @@
+# The build context. `Dockerfile` arrives at commit 7, and that commit is where
+# this file first meets a real build: it is written here because it belongs with
+# the project metadata, not because anything checks it yet.
+#
+# `runs/` and `.env` are the two that matter. A run directory holds the records
+# the write-up is generated from, and `.env` holds the only API key in the
+# project — neither belongs in an image layer, where it survives deletion.
+runs/
+.env
+
+# Rebuilt inside the image from `uv.lock`, and a Windows virtualenv would be
+# useless in a Linux container even if it were wanted.
+.venv/
+
+# Working documents, not deliverables. They are gitignored too.
+docs/
+
+.git/
