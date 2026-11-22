@@ -1,0 +1,43 @@
+# The gates and the image build, on every push.
+#
+# This job is given no credential of any kind, and that is the guarantee rather
+# than the `-m "not live"` filter: a workflow with no key cannot make a paid
+# call even if someone removes the filter. Nothing is configured for it on the
+# repository either, which is the half that no file can show.
+#
+# Keep this comment free of the literal strings the review greps for, or the
+# check matches the note promising they are absent.
+
+name: check
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      # --frozen, never a bare sync: CI resolving its own dependencies is CI
+      # testing a different project from the one the lock describes.
+      - run: uv sync --frozen
+
+      - run: uv run ruff check
+      - run: uv run ruff format --check
+      - run: uv run pyright
+      - run: uv run pytest
+
+      # Last, because it is the slowest step and the only one needing no Python
+      # environment: a failing gate should report in seconds rather than after a
+      # build. Build only — nothing is pushed, nothing is run, no container
+      # starts.
+      - run: docker build -t shift:ci .

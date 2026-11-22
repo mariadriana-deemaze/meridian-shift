@@ -4,6 +4,7 @@
 
 # Untracked files and directories.
 .**/
+!.github/
 .**.json
 **.jsonc
 docs/**
