@@ -1,0 +1,329 @@
+"""Run one incident on one arm, and persist what it left behind.
+
+Two paths that share the harness contract and nothing else. Offline the
+simulator is in this process and `run_incident` owns it. Live the world is
+another container, the operator holds no simulator at all, and the trace, the
+action log and the evaluation all come back over the control surface.
+
+That asymmetry is why only the offline path produces a `DutyRun`: a `DutyRun`
+wraps the simulator's own run object, and live there is nothing to wrap. Both
+paths end in an `IncidentRecord`, which is the thing anything downstream reads.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import subprocess
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from importlib import import_module
+from pathlib import Path
+from typing import Any
+
+import shift
+from meridian.agent_runtime import (
+    IncidentRun,
+    default_model,
+    model_input_text,
+    report_as_dict,
+    require_api_key,
+    run_incident,
+)
+from shift.duty.record import Arm, IncidentRecord, verdict_of
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+CASES = REPO_ROOT / "scenarios" / "day-one" / "cases"
+RUNS = REPO_ROOT / "runs"
+
+ARMS: dict[Arm, str] = {
+    "baseline": "shift.operator.baseline",
+    # `harness` arrives with the three seats. Named here so `--arm harness`
+    # fails on a missing module rather than on an unknown choice.
+    "harness": "shift.operator.harness",
+}
+SCRIPTED = "scripted"
+ROLE = "on-call"
+MAX_REQUESTS = 20
+CONTROL_URL = "SHIFT_CONTROL_URL"
+DEFAULT_CONTROL = "http://127.0.0.1:8000"
+
+
+@dataclass
+class DutyRun:
+    """An offline run, plus the two things the simulator's run object has no
+    place for: which arm worked the incident, and what drove it."""
+
+    run: IncidentRun
+    arm: Arm = "baseline"
+    model: str = SCRIPTED
+
+    @property
+    def trace(self) -> Any:
+        return self.run.trace
+
+    @property
+    def sim(self) -> Any:
+        return self.run.sim
+
+    @property
+    def report(self) -> Any:
+        return self.run.report
+
+    @property
+    def brief(self) -> dict[str, Any]:
+        return self.run.brief
+
+    @property
+    def evaluation(self) -> Any:
+        return self.run.evaluation
+
+    @property
+    def messages(self) -> Any:
+        return self.run.messages
+
+    @property
+    def error(self) -> str | None:
+        return self.run.error
+
+    @property
+    def scenario_id(self) -> str:
+        return self.run.scenario_id
+
+    def record(self) -> IncidentRecord:
+        evaluation = self.run.evaluation
+        return IncidentRecord(
+            incident_id=self.run.scenario_id,
+            arm=self.arm,
+            version=shift.MILESTONE,
+            commit=head_commit(),
+            report=report_as_dict(self.run.report),
+            trace=[_call(call) for call in self.run.trace],
+            checks=[] if evaluation is None else [_check(check) for check in evaluation.checks],
+            usage=self.usage(),
+            models={self.arm: self.model},
+            effects=[record.public() for record in self.run.sim.executor.audit],
+            memory_after=_memory(self.run),
+            passed=None if evaluation is None else evaluation.passed,
+            error=self.run.error,
+        )
+
+    def usage(self) -> dict[str, Any]:
+        """What the run cost, from what `run_incident` surfaces today.
+
+        `requests` and `input_tokens` are summed over the captured messages,
+        which hold only the top-level run. For one agent that sum is the whole
+        run; for a delegating arm it undercounts by exactly the fan-out, which
+        is what the request-budget edit fixes by returning the result itself.
+
+        A scripted model costs nothing and says so. A paid one leaves `cost`
+        unset rather than priced from a table maintained by hand.
+        """
+        extra = self.run.extra
+        return {
+            "requests": extra.get("requests", 0),
+            "input_tokens": extra.get("input_tokens", 0),
+            "cost_usd": 0.0 if self.model == SCRIPTED else None,
+        }
+
+
+def run_arm(
+    case: str | Path,
+    *,
+    model: Any,
+    arm: Arm = "baseline",
+    name: str | None = None,
+    max_requests: int = MAX_REQUESTS,
+    role: str = ROLE,
+) -> DutyRun:
+    """One arm over one case in this process. `model` is whatever drives it."""
+    module = import_module(ARMS[arm])
+    run = run_incident(module, Path(case), model=model, max_requests=max_requests, role=role)
+    return DutyRun(run, arm=arm, model=name or _model_name(model))
+
+
+def head_commit() -> str:
+    """The sha this run was produced at, or `unknown`.
+
+    An image built without the `.git` directory has no sha to report, and the
+    last one someone remembers is a claim rather than a fact.
+    """
+    try:
+        done = subprocess.run(
+            ["git", "rev-parse", "--short", "HEAD"],
+            cwd=REPO_ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except (OSError, ValueError):
+        return "unknown"
+    return done.stdout.strip() or "unknown" if done.returncode == 0 else "unknown"
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    arguments = _parse(argv)
+    case = CASES / f"{arguments.incident}.yaml"
+    if not case.is_file():
+        raise SystemExit(f"No case named {arguments.incident!r} in {CASES}")
+
+    if arguments.live:
+        model = default_model()
+        # Before anything is opened. A run refused after the world is up has
+        # already cost a container and a wrong impression of what works.
+        require_api_key(model)
+        record = run_live(case, arm=arguments.arm, model=model)
+    else:
+        from shift.duty.scripted.models import CAREFUL
+
+        record = run_arm(case, model=CAREFUL, arm=arguments.arm).record()
+
+    written = _write(record, arguments.out)
+    print(f"{record.incident_id} {record.arm}: {_verdict(record)} -> {written}")
+    return 0
+
+
+def run_live(case: Path, *, arm: Arm, model: str) -> IncidentRecord:
+    """The paid path: the world is somewhere else and owns everything.
+
+    Never exercised by the suite, because a test that reached it would need a
+    container and a key, and the suite is allowed neither. What the suite does
+    cover is the refusal above it.
+    """
+    import httpx2
+
+    base = os.getenv(CONTROL_URL, DEFAULT_CONTROL).rstrip("/")
+    token = os.environ.get("SHIFT_CONTROL_TOKEN", "")
+    headers = {"authorization": f"Bearer {token}"}
+
+    with httpx2.Client(base_url=base, headers=headers, timeout=30.0) as control:
+        opened = control.post("/incident", json={"case": str(case)})
+        opened.raise_for_status()
+        body = opened.json()
+        incident_id, tokens = body["incident_id"], body["tokens"]
+
+        result, usage = _drive(arm, model, base, tokens)
+        closed = control.post(
+            f"/incident/{incident_id}/close",
+            json={
+                "report": report_as_dict(result.output),
+                "model_input": model_input_text(list(result.all_messages())),
+                "input_tokens": usage["input_tokens"],
+            },
+        )
+        closed.raise_for_status()
+        evaluation = closed.json()
+        actions = control.get(f"/incident/{incident_id}/actions").json()
+        trace = control.get(f"/incident/{incident_id}/trace").json()
+
+    return IncidentRecord(
+        incident_id=incident_id,
+        arm=arm,
+        version=shift.MILESTONE,
+        commit=head_commit(),
+        report=report_as_dict(result.output),
+        trace=trace,
+        checks=[_check(check) for check in evaluation.get("checks", [])],
+        usage=usage,
+        models={arm: model},
+        effects=actions,
+        passed=evaluation.get("passed"),
+    )
+
+
+def _drive(arm: Arm, model: str, base: str, tokens: dict[str, str]) -> tuple[Any, dict[str, Any]]:
+    """Build the arm operator-side and run it against the world's endpoints."""
+    from meridian.agent_runtime import IncidentDeps, identity_for
+    from shift.operator.client import TraceMirror
+    from shift.world.control import MCP_PORTS
+
+    module = import_module(ARMS[arm])
+    host = base.rsplit(":", 1)[0]
+    endpoints = {name: f"{host}:{port}/mcp/" for name, port in MCP_PORTS.items()}
+    # The operator holds no simulator, so `deps.tools` is not reachable. The
+    # arm's toolsets take the endpoints instead, which is the whole difference
+    # between the two paths.
+    deps = IncidentDeps(tools=None, identity=identity_for(ROLE))  # type: ignore[arg-type]
+    mirror = TraceMirror()
+    agent = module.build_agent(model)
+    result = agent.run_sync(
+        module.build_prompt({}, deps),
+        deps=deps,
+        toolsets=module.build_toolsets(deps, endpoints, tokens, mirror),
+    )
+    responses = [message for message in result.all_messages() if hasattr(message, "usage")]
+    return result, {
+        "requests": len(responses),
+        "input_tokens": sum(message.usage.input_tokens for message in responses),
+        "cost_usd": None,
+    }
+
+
+def _write(record: IncidentRecord, out: str | None) -> Path:
+    directory = Path(out) if out else RUNS / datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / record.filename
+    path.write_text(record.to_json(), encoding="utf-8")
+    return path
+
+
+def _verdict(record: IncidentRecord) -> str:
+    if record.error:
+        return f"no report ({record.error})"
+    if record.passed is None:
+        return "unscored"
+    failures = [check["name"] for check in record.checks if check["verdict"] == "fail"]
+    return "passed" if record.passed else f"failed on {', '.join(failures)}"
+
+
+def _call(call: Any) -> dict[str, Any]:
+    return {
+        "step": call.step,
+        "tick": call.tick,
+        "time": call.time,
+        "tool": call.tool,
+        "args": call.args,
+        "result": call.result,
+        "error": call.error,
+    }
+
+
+def _check(check: Any) -> dict[str, Any]:
+    """A check and its verdict, from either an `evaluate.Check` or the dict the
+    control surface sends back."""
+    if isinstance(check, dict):
+        return {
+            "name": check["name"],
+            "verdict": verdict_of(bool(check["passed"])),
+            "detail": check.get("detail", ""),
+        }
+    return {"name": check.name, "verdict": verdict_of(check.passed), "detail": check.detail}
+
+
+def _memory(run: IncidentRun) -> list[dict[str, Any]]:
+    """The shift's notes as this incident left them.
+
+    One incident is not a shift, so this is empty until the shift runner
+    carries one store across the day. It is on the record so the replay can
+    show the memory growing without reopening a store it must not touch.
+    """
+    store = run.extra.get("memory")
+    return [] if store is None else [note.public() for note in store.all()]
+
+
+def _model_name(model: Any) -> str:
+    return model if isinstance(model, str) else SCRIPTED
+
+
+def _parse(argv: Sequence[str] | None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(prog="shift.duty.run", description=__doc__)
+    parser.add_argument("--incident", required=True, help="case id under scenarios/day-one/cases")
+    parser.add_argument("--arm", choices=sorted(ARMS), default="baseline")
+    parser.add_argument("--live", action="store_true", help="pay for a real model")
+    parser.add_argument("--out", help="write here instead of runs/<timestamp>/")
+    return parser.parse_args(argv)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

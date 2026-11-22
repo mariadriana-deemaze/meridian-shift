@@ -1,0 +1,64 @@
+"""One incident's run, as it is written to disk and read back.
+
+Serialisation only. Nothing here imports the simulator, because a record is
+read long after the run that produced it — by the write-up, by the UI, and by
+a process holding no world at all.
+
+There is no timestamp on a record. Two runs of one case have to be comparable
+byte for byte, which they cannot be if either carries a clock, so the timestamp
+lives in the directory name the runner chooses.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import asdict, dataclass, field
+from typing import Any, Literal
+
+Arm = Literal["baseline", "harness"]
+Verdict = Literal["pass", "fail"]
+
+
+@dataclass
+class IncidentRecord:
+    """Everything the write-up and the replay are allowed to know.
+
+    `version` and `commit` are stamped when the run starts. A record that
+    cannot say which milestone produced it leaves the write-up's version
+    column empty, and by the time anyone reads it the working tree has moved
+    on.
+
+    `models` is keyed by seat even while there is one of them. A single model
+    id would stop telling the two arms apart the moment they stop sharing one.
+    """
+
+    incident_id: str
+    arm: Arm
+    version: str
+    commit: str
+    report: dict[str, Any] = field(default_factory=dict)
+    trace: list[dict[str, Any]] = field(default_factory=list)
+    checks: list[dict[str, Any]] = field(default_factory=list)
+    usage: dict[str, Any] = field(default_factory=dict)
+    models: dict[str, str] = field(default_factory=dict)
+    effects: list[dict[str, Any]] = field(default_factory=list)
+    memory_after: list[dict[str, Any]] = field(default_factory=list)
+    passed: bool | None = None
+    error: str | None = None
+
+    @property
+    def filename(self) -> str:
+        return f"{self.incident_id}-{self.arm}.json"
+
+    def to_json(self) -> str:
+        """Strict: a value JSON cannot hold raises here rather than becoming a
+        string that no longer round-trips. The runner coerces on the way in."""
+        return json.dumps(asdict(self), indent=2, sort_keys=True)
+
+    @classmethod
+    def from_json(cls, text: str) -> IncidentRecord:
+        return cls(**json.loads(text))
+
+
+def verdict_of(passed: bool) -> Verdict:
+    return "pass" if passed else "fail"

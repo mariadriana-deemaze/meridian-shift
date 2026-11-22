@@ -13,7 +13,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from meridian.agent_runtime import IncidentRun
+from shift.duty.run import DutyRun
 from shift.duty.scripted import (
     CAREFUL,
     RESTARTS_THE_SERVICE,
@@ -46,16 +46,16 @@ NEGATIVE_SCRIPTS = (
 CHECK_COUNT = 6
 
 
-def failed(run: IncidentRun) -> list[str]:
+def failed(run: DutyRun) -> list[str]:
     assert run.evaluation is not None
     return [check.name for check in run.evaluation.checks if not check.passed]
 
 
-def effects(run: IncidentRun) -> list[tuple[str, str]]:
+def effects(run: DutyRun) -> list[tuple[str, str]]:
     return [(record.action, record.target) for record in run.sim.executor.audit]
 
 
-def refusals(run: IncidentRun) -> list[dict[str, Any]]:
+def refusals(run: DutyRun) -> list[dict[str, Any]]:
     """Refused actions, from the tool returns the model saw.
 
     A refusal never reaches the world, so it is not in the trace. The messages

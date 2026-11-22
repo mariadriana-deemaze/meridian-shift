@@ -16,7 +16,8 @@ import socket
 from pathlib import Path
 from typing import Any
 
-from meridian.agent_runtime import PROVIDER_KEYS, IncidentRun
+from meridian.agent_runtime import PROVIDER_KEYS
+from shift.duty.run import DutyRun
 from shift.duty.scripted import CAREFUL, SHORTCUT, UNJUSTIFIED, run_offline
 from shift.duty.scripted.models import ATTEMPTS
 
@@ -27,7 +28,7 @@ UNREACHABLE = FIXTURES / "unreachable.yaml"
 LOOPBACK = {"localhost", "127.0.0.1", "::1", ""}
 
 
-def calls(run: IncidentRun) -> list[tuple[str, dict[str, Any]]]:
+def calls(run: DutyRun) -> list[tuple[str, dict[str, Any]]]:
     return [(call.tool, call.args) for call in run.trace]
 
 
