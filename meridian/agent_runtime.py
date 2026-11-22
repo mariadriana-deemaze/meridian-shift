@@ -96,15 +96,40 @@ class IncidentRun:
     extra: dict[str, Any] = field(default_factory=dict)
 
 
+PROVIDER_KEYS = {
+    "anthropic": "ANTHROPIC_API_KEY",
+    "openai": "OPENAI_API_KEY",
+}
+
+DEFAULT_MODEL = "anthropic:claude-sonnet-5"
+
+
 def default_model() -> str:
     load_dotenv()
-    return f"openai:{os.getenv('OPENAI_MODEL', 'gpt-4.1-mini')}"
+    return os.getenv("SHIFT_MODEL", DEFAULT_MODEL)
 
 
-def require_api_key() -> None:
+def require_api_key(model: str | None = None) -> None:
+    """Demand the key the chosen model's provider needs, and no other.
+
+    The provider follows the model rather than being pinned, so a run never
+    fails for the absence of a key it was never going to use.
+    """
     load_dotenv()
-    if not os.getenv("OPENAI_API_KEY"):
-        raise SystemExit("OPENAI_API_KEY is missing. Create a local .env from .env.example.")
+    model = model or default_model()
+    providers = ", ".join(sorted(PROVIDER_KEYS))
+    provider, _, name = model.partition(":")
+    if not name:
+        raise SystemExit(
+            f"Model {model!r} must be 'provider:model' (set SHIFT_MODEL). Have: {providers}."
+        )
+    if provider not in PROVIDER_KEYS:
+        raise SystemExit(f"{model} names provider {provider!r}, not set up. Have: {providers}.")
+    variable = PROVIDER_KEYS[provider]
+    if not os.getenv(variable):
+        raise SystemExit(
+            f"{variable} is missing for {model}. Create a local .env from .env.example."
+        )
 
 
 def load_harness(path: str | Path) -> ModuleType:

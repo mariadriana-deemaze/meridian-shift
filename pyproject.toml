@@ -13,7 +13,7 @@ dependencies = [
     # an annotation. Offline runs never reach that code, so the whole suite was
     # green while no paid run could have worked. `python -m shift.duty.probe`
     # is what catches this class of failure before the money is spent.
-    "pydantic-ai-slim[anthropic,mcp]>=2.70",
+    "pydantic-ai-slim[anthropic,openai,mcp]>=2.70",
     "fastmcp-slim[server]>=4.1",
     "pydantic>=2.0.0",
     "python-dotenv>=1.0.0",

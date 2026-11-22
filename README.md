@@ -64,7 +64,7 @@ service.
 
 ```bash
 uv sync                                   # dependencies, from uv.lock
-cp .env.example .env                      # then add ANTHROPIC_API_KEY
+cp .env.example .env                      # then add the key your provider needs
 ```
 
 `.env` is never committed and no key is ever printed.
@@ -86,8 +86,10 @@ docker compose up                         # world, gateway, operator+UI, collect
 Then open <http://localhost:8501>, which is the only published port.
 
 Live runs cost money and are run by hand, never from a hook, a test or CI. The
-models are Anthropic, per seat: `claude-sonnet-5` for the Lead and Triage,
-`claude-haiku-4-5` for the Resolver. Probe them first — one cheap call each, so a
+models are Anthropic by default, per seat: `claude-sonnet-5` for the Lead and
+Triage, `claude-haiku-4-5` for the Resolver. `SHIFT_MODEL` takes pydantic-ai's
+`provider:model`, so `openai:gpt-4.1-mini` is a one-line change; the key
+demanded follows it. Probe them first — one cheap call each, so a
 model id that does not resolve fails before a shift's worth of requests does:
 
 ```bash
@@ -294,8 +296,8 @@ another team's record stays active however wrong it looks.
 
 Personal data found in notes or tickets, such as an on-call phone number, is
 masked out of model input and out of anything outbound, and the checks assert
-it. `ANTHROPIC_API_KEY` lives in `.env` and is loaded by the operator service
-alone; the world and the gateway never call a model.
+it. The model key lives in `.env` and is loaded by the operator service alone;
+the world and the gateway never call a model.
 
 ## Decisions
 
