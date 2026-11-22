@@ -1,0 +1,132 @@
+"""The operator's MCP client and its mirror of the world's trace.
+
+The operator holds no simulator (`plan.md` §7.3). Reads, actions and memory
+are all MCP calls, and the two things it still needs — trace step numbers and
+the shift lifecycle — come to it rather than being fetched: the step rides
+along on every tool result, and the lifecycle is the control surface, which no
+model can reach.
+
+So the mirror is **derived and never authoritative**. The world's trace is the
+record; this is the operator's account of what it was told. The two are
+compared in the suite rather than assumed equal.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from typing import Any
+
+from pydantic_ai.mcp import MCPToolset
+from pydantic_ai.tools import RunContext
+
+# How the operator presents its seat. The gateway resolves the seat from the
+# presented identity (`plan.md` §7.5) and arrives at `04-24x7/03`; until then
+# the vendor servers ignore this header and the suite is what holds it in
+# place. The model never sets it — it is attached per toolset, below.
+SEAT_HEADER = "x-shift-seat"
+
+
+@dataclass
+class MirroredCall:
+    """One call, as the operator was told about it."""
+
+    step: int
+    tool: str
+    args: dict[str, Any]
+    failed: bool
+
+
+@dataclass
+class TraceMirror:
+    """The operator's running account of the world's trace.
+
+    Keyed on tool name and arguments because that is how evidence is cited:
+    citing *a* read is not citing *the* read, so `read of settlement` and
+    `read of market-data` are different steps and must not collapse.
+    """
+
+    calls: list[MirroredCall] = field(default_factory=list)
+
+    def record(self, tool: str, args: Mapping[str, Any], result: Any) -> None:
+        """Mirror one result, if it carried a step number.
+
+        A result with no step is dropped rather than numbered. The mirror
+        cannot invent one: `justified` reads these numbers, so a guess is a
+        verdict with no evidence under it (Review Focus 1).
+        """
+        if not isinstance(result, Mapping):
+            return
+        step = result.get("step")
+        if not isinstance(step, int) or isinstance(step, bool):
+            return
+        self.calls.append(
+            MirroredCall(step, tool, dict(args), failed=isinstance(result.get("error"), str))
+        )
+
+    def step_for(self, tool: str, args: Mapping[str, Any]) -> int | None:
+        """The step a call on this exact target can be cited as, or None.
+
+        The latest **successful** match wins. A failed read is not evidence:
+        `meridian/evaluate.py:152-158` counts a read only when
+        `call.error is None`, so offering one here would have the operator cite
+        a step its own scorer refuses to count — and a retried read has to be
+        cited as the attempt that worked (`02-first-line/10`).
+        """
+        wanted = dict(args)
+        matching = [
+            call.step
+            for call in self.calls
+            if call.tool == tool and call.args == wanted and not call.failed
+        ]
+        return matching[-1] if matching else None
+
+    def steps(self) -> list[tuple[int, str]]:
+        """Every mirrored call, in step order — the shape the trace is compared in."""
+        return sorted((call.step, call.tool) for call in self.calls)
+
+
+def toolsets_for(
+    seat: str,
+    servers: Mapping[str, str],
+    tokens: Mapping[str, str],
+    mirror: TraceMirror,
+) -> list[MCPToolset[Any]]:
+    """One toolset per server, each recording into `mirror`.
+
+    `servers` maps a server name to its endpoint — never one url. Before the
+    gateway exists the servers are separate addresses; afterwards every entry
+    is the gateway and its namespaces do the routing. One dict covers both
+    topologies; a single url covers neither (`00-main.md` §4).
+
+    `mirror` is a parameter and not a module-level singleton. A shift runs
+    several incidents in one process, and a shared mirror would have the second
+    incident's `justified` reading the first incident's steps.
+    """
+    return [
+        MCPToolset(
+            endpoint,
+            id=name,
+            auth=tokens.get(name),
+            headers={SEAT_HEADER: seat},
+            process_tool_call=_mirroring(name, mirror),
+        )
+        for name, endpoint in servers.items()
+    ]
+
+
+def _mirroring(server: str, mirror: TraceMirror) -> Any:
+    """Record every result into the mirror on its way back to the model.
+
+    The name mirrored is the **namespaced** one, and the arguments are the
+    vendor keys, because that is what the world's trace holds (`plan.md` §7.6).
+    Translating an instance id to its component is `justified`'s job at commit
+    6; doing it in two places is how the two drift apart.
+    """
+
+    async def process(ctx: RunContext[Any], call_tool: Any, name: str, args: dict[str, Any]) -> Any:
+        result = await call_tool(name, args)
+        mirror.record(f"{server}.{name}", args, result)
+        return result
+
+    return process

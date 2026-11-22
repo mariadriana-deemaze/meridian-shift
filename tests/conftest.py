@@ -43,8 +43,12 @@ def http_client(app: Any) -> httpx.AsyncClient:
     return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=HOST)
 
 
-def mcp_client(app: Any, token: str | None) -> Client[Any]:
-    """An MCP client onto a server's ASGI app, carrying a bearer token."""
+def asgi_factory(app: Any, spy: list[dict[str, str]] | None = None) -> Any:
+    """An `McpHttpClientFactory` that talks to `app` instead of to a port.
+
+    `spy`, when given, collects the headers of every request made through it,
+    which is how a test sees what the operator presented.
+    """
 
     # The three named parameters are `McpHttpClientFactory`'s, so pyright
     # accepts the factory; `**rest` is there because fastmcp actually passes
@@ -56,12 +60,29 @@ def mcp_client(app: Any, token: str | None) -> Client[Any]:
         auth: httpx.Auth | None = None,
         **rest: Any,
     ) -> httpx.AsyncClient:
-        return httpx.AsyncClient(
+        client = httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app),
             headers=headers,
             timeout=timeout,
             auth=auth,
             **rest,
         )
+        if spy is not None:
+            client.event_hooks["request"].append(_recording(spy))
+        return client
 
-    return Client(StreamableHttpTransport(f"{HOST}/mcp/", auth=token, httpx_client_factory=factory))
+    return factory
+
+
+def _recording(spy: list[dict[str, str]]) -> Any:
+    async def record(request: Any) -> None:
+        spy.append(dict(request.headers))
+
+    return record
+
+
+def mcp_client(app: Any, token: str | None) -> Client[Any]:
+    """An MCP client onto a server's ASGI app, carrying a bearer token."""
+    return Client(
+        StreamableHttpTransport(f"{HOST}/mcp/", auth=token, httpx_client_factory=asgi_factory(app))
+    )

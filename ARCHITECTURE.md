@@ -59,8 +59,8 @@ It sits between the agents and the servers, in its own process, and it is what
 turns the first guarantee into structure.
 
 - Per-seat tool visibility is decided somewhere the agent does not run.
-- One chokepoint for the audit record and for the spans. Gateway middleware is
-  also the only genuinely dispatched hook in the system.
+- One chokepoint for the audit record and for the spans, since every call
+  crosses it and nothing else sees all of them.
 - Credential brokering. The operator presents a seat identity and the gateway
   holds the server tokens, so the agent never holds a scope it should not have.
 - The operator speaks one protocol to one endpoint, so the number of servers

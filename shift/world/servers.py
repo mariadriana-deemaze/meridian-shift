@@ -13,9 +13,12 @@ from typing import Any
 
 from fastmcp import FastMCP
 from fastmcp.server.auth.providers.jwt import StaticTokenVerifier
+from fastmcp.server.middleware import Middleware, MiddlewareContext
+from fastmcp.tools import ToolResult
 
 from meridian.mcp_servers import deployments, monitoring, tickets
 from meridian.mcp_servers._base import settings_for
+from meridian.tools import MeridianTools
 from shift.world.session import Incident
 
 # Builder and defaults paired, so neither can arrive without the other.
@@ -60,13 +63,44 @@ def verifier_for(incident: Incident, name: str, tokens: dict[str, str]) -> Stati
     )
 
 
+class TraceStamp(Middleware):
+    """Put the world's step number and tick on every tool result.
+
+    The operator cites step numbers as evidence and has no simulator to look
+    them up in. `MeridianTools._run` records the call and hands back the tool's
+    payload untouched, so the numbers are attached here, from the trace entry
+    the call just appended.
+
+    The result is rebuilt rather than mutated so the numbers reach the text
+    content too. That text is all the model ever sees, and it cannot cite a
+    step it cannot read.
+    """
+
+    def __init__(self, tools: MeridianTools) -> None:
+        self.tools = tools
+
+    async def on_call_tool(self, context: MiddlewareContext[Any], call_next: Any) -> ToolResult:
+        before = len(self.tools.trace)
+        result: ToolResult = await call_next(context)
+        added = self.tools.trace[before:]
+        if len(added) != 1 or result.structured_content is None:
+            # Nothing traced, or no room to put the numbers. Say nothing: a
+            # guessed step is evidence that was never gathered.
+            return result
+        call = added[0]
+        stamped = dict(result.structured_content) | {"step": call.step, "tick": call.tick}
+        return ToolResult(structured_content=stamped, meta=result.meta, is_error=result.is_error)
+
+
 def build_http_servers(incident: Incident, tokens: dict[str, str]) -> dict[str, FastMCP]:
     """The three vendor servers, each behind its own token.
 
     They share `incident.tools`, so they share one simulator and one trace: a
     restart through `deployments` moves the metrics `monitoring` returns.
     """
-    return {
-        name: build(incident.tools, auth=verifier_for(incident, name, tokens))
-        for name, (build, _) in VENDOR_SERVERS.items()
-    }
+    servers = {}
+    for name, (build, _) in VENDOR_SERVERS.items():
+        server = build(incident.tools, auth=verifier_for(incident, name, tokens))
+        server.add_middleware(TraceStamp(incident.tools))
+        servers[name] = server
+    return servers
