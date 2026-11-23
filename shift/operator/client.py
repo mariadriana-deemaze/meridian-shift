@@ -21,6 +21,8 @@ from fastmcp import FastMCP
 from pydantic_ai.mcp import MCPToolset
 from pydantic_ai.tools import RunContext
 
+from shift.operator.guardrails.pii import masking
+
 # How the operator presents its seat. The gateway resolves the seat from the
 # presented identity (`plan.md` §7.5) and arrives at `04-24x7/03`; until then
 # the vendor servers ignore this header and the suite is what holds it in
@@ -140,17 +142,26 @@ def local_toolsets(servers: Mapping[str, FastMCP], mirror: TraceMirror) -> list[
 
 
 def _mirroring(server: str, mirror: TraceMirror) -> Any:
-    """Record every result into the mirror on its way back to the model.
+    """Mask both directions, then record the result on its way to the model.
 
     The name mirrored is the **namespaced** one, and the arguments are the
     vendor keys, because that is what the world's trace holds (`plan.md` §7.6).
     Translating an instance id to its component is `justified`'s job at commit
     6; doing it in two places is how the two drift apart.
+
+    This is the single place every tool call crosses, which is why the
+    guardrail attaches here rather than in each tool that might carry a phone
+    number. Masking runs **outside** the mirror, so what the operator holds as
+    evidence is the masked form too — the gates read component names, which
+    the masker leaves alone.
     """
 
     async def process(ctx: RunContext[Any], call_tool: Any, name: str, args: dict[str, Any]) -> Any:
-        result = await call_tool(name, args)
-        mirror.record(f"{server}.{name}", args, result)
-        return result
+        async def call_and_record(tool: str, sent: dict[str, Any]) -> Any:
+            result = await call_tool(tool, sent)
+            mirror.record(f"{server}.{tool}", sent, result)
+            return result
+
+        return await masking(call_and_record)(name, args)
 
     return process

@@ -1,0 +1,20 @@
+# A test fixture: a case whose logs carry an on-call phone number, so the
+# guardrail has something to catch. Without one, a test that the model input
+# is clean passes against a masker that does nothing at all.
+id: t-leaky
+title: One alerting instance whose logs name a person
+seed: 11
+start_time: "09:00"
+warmup_ticks: 5
+incident:
+  id: INC-T005
+  summary: "Settlement is slowing down and settlement-1 is climbing on memory."
+alerts:
+  - {at: 2, rule: memory_pressure, component: settlement, instance: settlement-1}
+faults:
+  - {type: resource, at: 1, instance: settlement-1, resource: memory, start_value: 88, rate: 0.6}
+logs:
+  - at: 3
+    component: settlement
+    level: WARN
+    message: "reconcile-nightly past its window; page the on-call on 912345678"
