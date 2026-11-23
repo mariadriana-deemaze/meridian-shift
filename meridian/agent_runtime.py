@@ -67,7 +67,7 @@ class IncidentDeps:
     - `tools`: the simulator tools (and through them `sim`);
     - `memory`: the persistent memory store, or None when memory is disabled;
     - `identity`: who the agent acts as: role, name and team.
-    - `budgets`: model requests allowed per seat (shift plan edit 1).
+    - `budgets`: model requests allowed per seat. Not original to this file.
     """
 
     tools: MeridianTools
@@ -198,7 +198,7 @@ def model_input_text(messages: list[ModelMessage]) -> str:
 def _budget(max_requests: int | dict[str, int], seat: str | None, default: int = 20) -> int:
     """What one seat may spend. A dict that omits it means the default, so a
     caller naming only the seats it knows about is ordinary rather than an
-    error (shift plan edit 1)."""
+    error. Not original to this file."""
     if isinstance(max_requests, int):
         return max_requests
     value = max_requests.get(seat or "", default)

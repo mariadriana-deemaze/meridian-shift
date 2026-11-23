@@ -25,6 +25,7 @@ from shift.duty.scripted.models import (
     SHORTCUT,
     UNJUSTIFIED,
 )
+from shift.operator.seats import SEATS
 
 __all__ = [
     "CAREFUL",
@@ -45,8 +46,9 @@ def run_offline(
     *,
     script: Any,
     harness: Arm = "baseline",
-    max_requests: int = 20,
+    max_requests: int | dict[str, int] = 20,
     role: str = ROLE,
+    seats: dict[str, Any] | None = None,
 ) -> DutyRun:
     """Run one arm over one case with a scripted model.
 
@@ -58,11 +60,19 @@ def run_offline(
     `shift.world.session.open_incident`. A case that names its own actor would
     otherwise act as `first-line`, whom `authorize` refuses — and every action
     in the suite would be refused for a reason the test was not about.
+
+    `seats` drives the specialists. The harness arm builds its own agents from
+    the seat map, so without this an offline run would reach for two paid
+    models and demand a key the suite is not allowed to have. Each seat takes
+    `script` unless named.
     """
-    return run_arm(
-        Path(case),
-        model=script,
-        arm=harness,
-        max_requests=max_requests,
-        role=role,
-    )
+    from shift.operator.seats import driven_by
+
+    with driven_by({**dict.fromkeys(SEATS, script), **(seats or {})}):
+        return run_arm(
+            Path(case),
+            model=script,
+            arm=harness,
+            max_requests=max_requests,
+            role=role,
+        )

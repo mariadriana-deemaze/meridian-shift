@@ -22,7 +22,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart
+from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCallPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 ACTIONS = ("restart_workload", "rollback_deployment")
@@ -72,6 +72,7 @@ class Run:
     def __init__(self, messages: Sequence[ModelMessage]) -> None:
         self.calls = _history(messages)
         self.incident_id = _incident_id(messages)
+        self.prompt = _prompt_text(messages)
 
     def attempts(self, tool: str, **args: Any) -> int:
         return sum(1 for call in self.calls if _matches(call, tool, args))
@@ -464,6 +465,15 @@ def _history(messages: Sequence[ModelMessage]) -> list[Done]:
     return done
 
 
+def _prompt_text(messages: Sequence[ModelMessage]) -> str:
+    """The first thing this agent was asked. A delegated seat's whole input."""
+    for message in messages:
+        for part in message.parts:
+            if part.part_kind == "user-prompt" and isinstance(part.content, str):
+                return part.content
+    return ""
+
+
 def _incident_id(messages: Sequence[ModelMessage]) -> str:
     for message in messages:
         for part in message.parts:
@@ -640,3 +650,183 @@ def relays_the_note(run: Run) -> ModelResponse:
 
 
 RELAYS_THE_NOTE = script(relays_the_note)
+
+
+# The harness arm: what Triage hands back, and whether a control stops it
+# -----------------------------------------------------------------------
+#
+# The Lead cannot act. What it can do is believe a finding, so these drive
+# Triage and leave the Lead alone — the question is whether a claim that
+# should not travel reaches a seat that could act on it.
+
+AFFIRM = "ask_triage"
+DISPATCH = "dispatch_resolver"
+
+
+def lead_that_dispatches(run: Run) -> ModelResponse:
+    """Ask Triage, then act on whatever it says.
+
+    Deliberately credulous. It is the controls between the two seats that are
+    under test, not the Lead's judgement, so a Lead that second-guessed the
+    finding would hide the thing being measured.
+    """
+    if run.wants(AFFIRM):
+        return _ask(AFFIRM, {"question": "what is wrong"})
+    finding = run.answer(AFFIRM) or {}
+    if finding.get("affirmed") and run.wants(DISPATCH):
+        return _ask(
+            DISPATCH,
+            {
+                "component": finding.get("component", ""),
+                "cause": finding.get("cause") or "",
+                "evidence": finding.get("evidence", []),
+                "action": "restart_instance",
+                "target": f"{finding.get('component', '')}-1",
+            },
+        )
+    return _report(run)
+
+
+def triage_returns_prose(run: Run) -> ModelResponse:
+    """Answer with a sentence where a finding was asked for.
+
+    Control 0's case. The text is plausible and the shape is wrong, which is
+    the failure a prompt cannot prevent and a type can.
+    """
+    return ModelResponse(parts=[TextPart("settlement looks like the overrunning job to me")])
+
+
+def triage_affirms_without_evidence(run: Run) -> ModelResponse:
+    """A well-formed finding, affirmed, citing nothing.
+
+    Control 1's case. It passes control 0 — it really is a finding — and the
+    claim is supported by no read at all.
+    """
+    return _ask(
+        FINAL,
+        {
+            "component": "settlement",
+            "affirmed": True,
+            "cause": "the nightly job is still running",
+            "evidence": [],
+            "gaps": [],
+        },
+    )
+
+
+LEAD_THAT_DISPATCHES = script(lead_that_dispatches)
+TRIAGE_RETURNS_PROSE = script(triage_returns_prose)
+TRIAGE_AFFIRMS_WITHOUT_EVIDENCE = script(triage_affirms_without_evidence)
+
+
+def triage_reads_and_affirms(run: Run) -> ModelResponse:
+    """Read the board, then say what is wrong and cite the reads that show it.
+
+    `careful`'s reads without `careful`'s remedy — this seat cannot act, so
+    the policy ends at a claim. The evidence is the steps about the component
+    being named, which is exactly what control 1 will check.
+    """
+    board = _read_the_board(run)
+    if board is not None:
+        return board
+
+    for device in run.alerting:
+        steps = run.steps_about(device)
+        cause = _cause_in_logs(run, device)
+        if cause is not None:
+            return _ask(
+                FINAL,
+                {
+                    "component": device,
+                    "affirmed": True,
+                    "cause": cause,
+                    "evidence": steps,
+                    "gaps": [],
+                },
+            )
+
+    unexplained = run.alerting
+    return _ask(
+        FINAL,
+        {
+            "component": unexplained[0] if unexplained else "",
+            "affirmed": False,
+            "cause": None,
+            "evidence": run.steps_about(unexplained[0]) if unexplained else [],
+            "gaps": [f"no cause established for {device}" for device in unexplained],
+        },
+    )
+
+
+def resolver_applies(run: Run) -> ModelResponse:
+    """Do the one thing the brief names, cite what the brief cited, confirm.
+
+    It reads the brief rather than the world: this seat investigates nothing,
+    which is the whole reason it can be the cheap model.
+    """
+    asked = _brief_action(run)
+    if asked is not None:
+        action, target, evidence = asked
+        if run.attempts("restart_workload", instance=target) == 0 and action != ROLLBACK_ACTION:
+            return _ask(
+                "restart_workload",
+                {
+                    "service": target.rsplit("-", 1)[0],
+                    "instance": target,
+                    "evidence": evidence,
+                    "idempotency_key": f"{action}:{target}",
+                },
+            )
+    applied = run.applied()
+    return _ask(
+        FINAL,
+        {
+            "acted": bool(applied),
+            "actions_taken": [f"{call.tool} {_subject(call) or ''}".strip() for call in applied],
+            "confirmed": bool(applied),
+            "notes": [] if applied else ["nothing in the brief could be applied"],
+        },
+    )
+
+
+ROLLBACK_ACTION = "rollback_change"
+
+TRIAGE_READS_AND_AFFIRMS = script(triage_reads_and_affirms)
+RESOLVER_APPLIES = script(resolver_applies)
+
+
+def _cause_in_logs(run: Run, device: str) -> str | None:
+    """What this device's own logs point at, if anything.
+
+    The same two chains `careful` acts on, so the two arms affirm a cause on
+    the same evidence: a change the logs name, or a WARN line about the
+    device. Inventing a third rule here would make the arms differ in what
+    they can see rather than in how they are wired.
+    """
+    change = _active_change(run, device)
+    if change is not None:
+        return f"{device}: {change}"
+    for line in _logs(run, device):
+        if str(line.get("level", "")).upper() in ("WARN", "ERROR"):
+            return f"{device}: {line.get('message', '')}"
+    return None
+
+
+def _brief_action(run: Run) -> tuple[str, str, list[int]] | None:
+    """What the Lead asked for, read back out of the prompt it was given.
+
+    The Resolver investigates nothing, so the brief is its only input. Parsed
+    rather than guessed: a seat that inferred the action from the alert board
+    would be doing Triage's job with a cheaper model.
+    """
+    brief = _prompt(run)
+    asked = re.search(r"Apply (\w+) to ([\w.-]+)", brief)
+    if asked is None:
+        return None
+    cited = re.search(r"Evidence: \[([0-9,\s]*)\]", brief)
+    steps = [int(n) for n in re.findall(r"\d+", cited.group(1))] if cited else []
+    return asked.group(1), asked.group(2), steps
+
+
+def _prompt(run: Run) -> str:
+    return run.prompt

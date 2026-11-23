@@ -145,7 +145,7 @@ def run_arm(
     model: Any,
     arm: Arm = "baseline",
     name: str | None = None,
-    max_requests: int = MAX_REQUESTS,
+    max_requests: int | dict[str, int] = MAX_REQUESTS,
     role: str = ROLE,
     memory_path: str | Path | None = None,
 ) -> DutyRun:
