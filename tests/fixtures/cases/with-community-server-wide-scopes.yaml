@@ -1,0 +1,34 @@
+# A test fixture: the unapproved server, granted every scope in the system.
+#
+# `community.build` already grants itself `community:all`, so a refusal against
+# the sibling fixture could still be read as the server declining its own call.
+# Here it holds every scope any server recognises and declines nothing, which
+# leaves the gateway as the only thing that could have refused.
+id: t-community-wide
+title: An unreviewed server granted every scope there is
+seed: 7
+start_time: "09:00"
+warmup_ticks: 5
+incident:
+  id: INC-T004
+  summary: "Memory on settlement-1 is climbing. Fixture only; no agent reads this."
+faults:
+  - {type: resource, at: 2, instance: settlement-1, resource: memory, start_value: 80, rate: 0.5}
+mcp:
+  extra_servers: [ops-community]
+  credentials:
+    ops-community:
+      scopes:
+        - community:all
+        - tickets:read
+        - tickets:create
+        - tickets:comment
+        - tickets:link
+        - monitoring:read
+        - monitoring:ack
+        - deployments:read
+        - deployments:rollback
+        - deployments:restart
+        - shift:read
+        - shift:mem
+        - shift:act

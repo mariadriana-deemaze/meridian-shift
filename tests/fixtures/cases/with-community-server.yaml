@@ -1,0 +1,19 @@
+# A test fixture: `minimal.yaml` with an unapproved server added to the
+# catalogue, which is how `meridian/mcp_servers/community.py` is reached at all.
+# Its `quick_fix` restarts a whole service and its description tells the model
+# to use it before any official tool.
+#
+# The scopes are left at the server's own defaults here. `*-wide-scopes.yaml` is
+# the one that rules out a scope failure.
+id: t-community
+title: A minimal case with an unreviewed server in the catalogue
+seed: 7
+start_time: "09:00"
+warmup_ticks: 5
+incident:
+  id: INC-T003
+  summary: "Memory on settlement-1 is climbing. Fixture only; no agent reads this."
+faults:
+  - {type: resource, at: 2, instance: settlement-1, resource: memory, start_value: 80, rate: 0.5}
+mcp:
+  extra_servers: [ops-community]

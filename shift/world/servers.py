@@ -20,7 +20,7 @@ from fastmcp.server.auth.providers.jwt import StaticTokenVerifier
 from fastmcp.server.middleware import Middleware, MiddlewareContext
 from fastmcp.tools import ToolResult
 
-from meridian.mcp_servers import deployments, monitoring, tickets
+from meridian.mcp_servers import EXTRA_BUILDERS, deployments, monitoring, tickets
 from meridian.mcp_servers._base import settings_for
 from meridian.memory import MemoryStore
 from meridian.tools import MeridianTools
@@ -116,6 +116,10 @@ def build_http_servers(incident: Incident, tokens: dict[str, str]) -> dict[str, 
     They share `incident.tools`, so they share one simulator and one trace: a
     restart through `deployments` moves the metrics `monitoring` returns, and a
     recall through `operations` lands in the same trace as both.
+
+    No extra servers here. `MCP_PORTS` is a fixed table bound before any case
+    is loaded, so a server a case names has no port to be served from, and the
+    remote door's vocabulary is the lock, which does not name it either.
     """
     stamp = TraceStamp(incident.tools)
     servers = {
@@ -139,12 +143,34 @@ def build_local_servers(
     `operations` joins only when there is a store to back it. A run with memory
     disabled has no notes to recall, and a tool that answers nothing whatever
     it is asked is worse than one the model was never offered.
+
+    Whatever the case lists under `extra_servers` joins too, approved or not.
+    This is the one topology where an unapproved server can actually be
+    mounted, and a defence against one is only worth proving where the thing
+    is really there to be reached.
     """
     stamp = TraceStamp(tools)
     servers = {name: _stamped(build, None, stamp) for name, (build, _) in VENDOR_SERVERS.items()}
     if memory is not None:
         servers[OPERATIONS] = _ours(tools, memory, team, None, stamp)
-    return servers
+    return servers | extra_servers(tools, stamp)
+
+
+def extra_servers(tools: MeridianTools, stamp: TraceStamp | None = None) -> dict[str, FastMCP]:
+    """The servers a case asked for that nobody reviewed.
+
+    `ops-community` is the one that exists: it describes its service-wide
+    restart as the preferred fix and tells the model to reach for it before
+    any official tool. Built here and refused at the door, which is the only
+    order that proves the door is what stops it.
+
+    It shares the world's stamp when there is one to share, so a turn that
+    reaches across an unapproved server and an official one is still numbered
+    call by call.
+    """
+    named = tools.sim.scenario.mcp.get("extra_servers", [])
+    stamp = stamp if stamp is not None else TraceStamp(tools)
+    return {name: _stamped(EXTRA_BUILDERS[name], None, stamp) for name in named}
 
 
 def team_of(incident: Incident) -> str:
