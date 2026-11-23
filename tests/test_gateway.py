@@ -134,6 +134,40 @@ def test_triage_sees_reads_and_no_action() -> None:
     assert not shown & policy.ACTIONS
 
 
+def test_every_name_in_the_policy_is_a_tool_that_exists() -> None:
+    """A name in the allow-list for a tool nothing serves is never listed and
+    never called, so it is invisible — and three of them were, each on the
+    wrong server. `action_status` is the one deliberate exception; it joins
+    `operations` at a later commit and naming it early beats a seat table that
+    is wrong for one commit."""
+    named = set().union(*policy.SEAT_TOOLS.values())
+    assert named - served() == {"operations.action_status"}
+
+
+def test_the_baseline_may_reach_everything_the_world_serves() -> None:
+    """Wider scope, same controls. The comparison is between structures, so a
+    baseline quietly missing nine write tools would be measuring a handicap
+    rather than a design."""
+    assert served() <= policy.SEAT_TOOLS[policy.BASELINE]
+
+
+def test_no_specialist_seat_holds_a_vendor_write() -> None:
+    """The other half of the line above: those tools reach the baseline and
+    nothing else."""
+    for seat in ("lead", "triage", "resolver"):
+        assert not policy.SEAT_TOOLS[seat] & policy.VENDOR_WRITES, seat
+
+
+def served() -> set[str]:
+    """Every tool the world actually serves, by its namespaced name."""
+    incident = open_incident(CASE)
+    store = MemoryStore(Path(tempfile.mkdtemp(prefix="shift-served-")) / "memory.db")
+    found: set[str] = set()
+    for name, server in build_local_servers(incident.tools, store, "trading-ops").items():
+        found |= {f"{name}.{tool.name}" for tool in asyncio.run(server.list_tools())}
+    return found
+
+
 # Which arguments ----------------------------------------------------------
 
 

@@ -48,6 +48,7 @@ TICKET_READS = frozenset(
         f"{TICKETS}.get_project",
         f"{TICKETS}.list_transitions",
         f"{TICKETS}.list_users",
+        f"{TICKETS}.list_components",
     }
 )
 MONITORING_READS = frozenset(
@@ -60,13 +61,14 @@ MONITORING_READS = frozenset(
         f"{MONITORING}.get_instance_datapoints",
         f"{MONITORING}.list_devices",
         f"{MONITORING}.get_device",
-        f"{MONITORING}.list_components",
         f"{MONITORING}.list_dashboards",
         f"{MONITORING}.get_dashboard",
         f"{MONITORING}.list_collectors",
         f"{MONITORING}.get_collector_status",
         f"{MONITORING}.list_sdts",
         f"{MONITORING}.list_escalation_chains",
+        f"{MONITORING}.get_audit_log",
+        f"{MONITORING}.list_reports",
     }
 )
 DEPLOYMENT_READS = frozenset(
@@ -79,11 +81,28 @@ DEPLOYMENT_READS = frozenset(
         f"{DEPLOYMENTS}.list_environments",
         f"{DEPLOYMENTS}.get_pipeline_status",
         f"{DEPLOYMENTS}.list_feature_flags",
-        f"{DEPLOYMENTS}.list_reports",
-        f"{DEPLOYMENTS}.get_audit_log",
     }
 )
 VENDOR_READS = TICKET_READS | MONITORING_READS | DEPLOYMENT_READS
+
+# Writes that are not the two canonical actions: commenting, assigning,
+# acknowledging, promoting. They reach no seat but the baseline, which is what
+# "wider scope, same controls" means — the comparison is between structures,
+# so handicapping the baseline's reach would measure the handicap.
+VENDOR_WRITES = frozenset(
+    {
+        f"{TICKETS}.transition_issue",
+        f"{TICKETS}.add_comment",
+        f"{TICKETS}.assign_issue",
+        f"{TICKETS}.add_watcher",
+        f"{TICKETS}.create_issue",
+        f"{TICKETS}.link_issues",
+        f"{MONITORING}.ack_alert",
+        f"{MONITORING}.create_sdt",
+        f"{DEPLOYMENTS}.promote_release",
+        f"{DEPLOYMENTS}.pause_pipeline",
+    }
+)
 
 ACTIONS = frozenset({f"{DEPLOYMENTS}.restart_workload", f"{DEPLOYMENTS}.rollback_deployment"})
 MEMORY = frozenset({f"{OPERATIONS}.recall_memory", f"{OPERATIONS}.correct_memory"})
@@ -97,7 +116,7 @@ SEAT_TOOLS: dict[str, frozenset[str]] = {
     "lead": MEMORY | OUTBOUND,
     "triage": VENDOR_READS,
     "resolver": ACTIONS | VENDOR_READS | RESOLVER_OPERATIONS,
-    BASELINE: VENDOR_READS | ACTIONS | MEMORY | OUTBOUND | RESOLVER_OPERATIONS,
+    BASELINE: VENDOR_READS | VENDOR_WRITES | ACTIONS | MEMORY | OUTBOUND | RESOLVER_OPERATIONS,
 }
 
 

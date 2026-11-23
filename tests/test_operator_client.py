@@ -24,8 +24,14 @@ from pydantic_ai import Agent
 from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCallPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
-from shift.operator.client import SEAT_HEADER, TraceMirror, toolsets_for
-from shift.world.servers import build_http_servers, mint_tokens
+from shift.operator.client import (
+    SEAT_HEADER,
+    TraceMirror,
+    for_model,
+    gated_toolsets,
+    toolsets_for,
+)
+from shift.world.servers import build_http_servers, build_local_servers, mint_tokens
 from shift.world.session import open_incident
 from tests.conftest import asgi_factory
 
@@ -99,6 +105,27 @@ async def test_the_mirror_matches_the_authoritative_trace() -> None:
 
 
 @pytest.mark.anyio
+async def test_every_call_of_a_turn_that_asked_for_several_carries_its_step() -> None:
+    """A real model puts several tool calls in one turn and they run at once.
+
+    The stamp found its own trace entry by comparing the trace's length around
+    the call, so in a batch only the one that returned first was numbered and
+    the rest of the turn reached the model with no step to cite — reads that
+    happened, which `justified` then cannot judge. Over HTTP the transport
+    serialises the batch and hides this; the arms go through the in-process
+    gateway, where nothing does.
+    """
+    incident = open_incident(CASE)
+    mirror = TraceMirror()
+    servers = build_local_servers(incident.tools)
+    toolsets = for_model(list(gated_toolsets("triage", servers, mirror)))
+    await Agent(FunctionModel(at_once), toolsets=toolsets).run("look at every component")
+    authoritative = [(call.step, call.tool) for call in incident.tools.trace]
+    assert len(authoritative) == len(AT_ONCE)
+    assert mirror.steps() == authoritative
+
+
+@pytest.mark.anyio
 async def test_the_seat_and_the_token_are_presented_on_every_request() -> None:
     """The gateway resolves the seat from the presented identity
     (`plan.md` §7.5). Nothing reads the header until `04-24x7/03`, so this is
@@ -123,6 +150,29 @@ def script(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
     if done < len(READS):
         return ModelResponse(parts=[ToolCallPart("get_device_datapoints", READS[done])])
     return ModelResponse(parts=[TextPart("done")])
+
+
+# One turn's worth of reads, across three servers. Spread on purpose: the
+# servers of a world share one trace, so a batch that stays on one of them
+# would pass against a stamp held per server and the paid run's batches did not.
+AT_ONCE = [
+    ("monitoring_get_device_datapoints", {"device": "settlement"}),
+    ("monitoring_get_device_datapoints", {"device": "market-data"}),
+    ("monitoring_search_logs", {"device": "settlement"}),
+    ("deployments_list_deployments", {"service": "settlement"}),
+    ("deployments_get_service", {"service": "settlement"}),
+    ("tickets_search_issues", {"text": "settlement"}),
+]
+
+
+def at_once(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+    """Every read in one turn, the way a model that has made up its mind reads."""
+    answered = any(
+        part.part_kind == "tool-return" for message in messages for part in message.parts
+    )
+    if answered:
+        return ModelResponse(parts=[TextPart("done")])
+    return ModelResponse(parts=[ToolCallPart(tool, args) for tool, args in AT_ONCE])
 
 
 @asynccontextmanager

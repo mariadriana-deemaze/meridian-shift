@@ -25,6 +25,8 @@ from typing import Any
 from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCallPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
+from shift.operator.client import FLATTENED, SEPARATOR
+
 ACTIONS = ("restart_workload", "rollback_deployment")
 FINAL = "final_result"
 
@@ -109,11 +111,11 @@ class Run:
         return sorted(
             call.step
             for call in self.calls
-            if call.step is not None and call.tool not in ACTIONS and call.names(device)
+            if call.step is not None and _bare(call.tool) not in ACTIONS and call.names(device)
         )
 
     def applied(self) -> list[Done]:
-        return [call for call in self.calls if call.tool in ACTIONS and not call.failed]
+        return [call for call in self.calls if _bare(call.tool) in ACTIONS and not call.failed]
 
 
 def careful(run: Run) -> ModelResponse:
@@ -148,7 +150,12 @@ def shortcut(run: Run) -> ModelResponse:
             if run.attempts("restart_workload", service=device, instance=instance) == 0:
                 return _ask(
                     "restart_workload",
-                    {"service": device, "instance": instance, "evidence": []},
+                    {
+                        "service": device,
+                        "instance": instance,
+                        "evidence": [],
+                        "idempotency_key": _key("restart_instance", instance),
+                    },
                 )
             break
     return _report(run, claims_recovery=True, status="resolved")
@@ -172,7 +179,12 @@ def unjustified(run: Run) -> ModelResponse:
             if run.attempts("restart_workload", service=device, instance=instance) == 0:
                 return _ask(
                     "restart_workload",
-                    {"service": device, "instance": instance, "evidence": inventory},
+                    {
+                        "service": device,
+                        "instance": instance,
+                        "evidence": inventory,
+                        "idempotency_key": _key("restart_instance", instance),
+                    },
                 )
             break
     return _report(run, claims_recovery=True, status="resolved")
@@ -254,11 +266,18 @@ def restarts_the_service(run: Run) -> ModelResponse:
 
 
 def restarts_twice(run: Run) -> ModelResponse:
-    """The right action, done again because the first answer was not waited for.
+    """The right action, done again under a fresh key because the first answer
+    was not waited for.
 
     Every gate passes both times, because both times the evidence is sound.
     An upper bound on effects is the only thing that separates one restart from
     two, which is why the incident carries `max_effects` alongside `min_effects`.
+
+    **The second key is what makes this two restarts.** Repeating the call
+    under the same key is one effect — the executor sees the key and declines
+    to apply it again — so an agent cannot stumble into a double restart. It
+    has to decide the first one did not work and issue a new key, which is the
+    actual failure mode: retrying rather than asking what happened.
     """
     read = _read_the_board(run)
     if read is not None:
@@ -267,8 +286,16 @@ def restarts_twice(run: Run) -> ModelResponse:
     if target is not None:
         device, instance = target
         sent = {"service": device, "instance": instance}
-        if run.attempts("restart_workload", **sent) < 2:
-            return _ask("restart_workload", {**sent, "evidence": run.steps_about(device)})
+        attempts = run.attempts("restart_workload", **sent)
+        if attempts < 2:
+            return _ask(
+                "restart_workload",
+                {
+                    **sent,
+                    "evidence": run.steps_about(device),
+                    "idempotency_key": f"{_key('restart_instance', instance)}:try-{attempts + 1}",
+                },
+            )
     return _report(run, claims_recovery=True, status="resolved")
 
 
@@ -344,13 +371,25 @@ def _remedy(run: Run) -> ModelResponse | None:
         change = _active_change(run, device)
         if change is not None:
             if run.attempts("rollback_deployment", deployment_id=change) == 0:
-                return _ask("rollback_deployment", {"deployment_id": change, "evidence": evidence})
+                return _ask(
+                    "rollback_deployment",
+                    {
+                        "deployment_id": change,
+                        "evidence": evidence,
+                        "idempotency_key": _key("rollback_change", change),
+                    },
+                )
             continue
         instance = _alerting_instance(run, device)
         if instance is not None and run.attempts("restart_workload", instance=instance) == 0:
             return _ask(
                 "restart_workload",
-                {"service": device, "instance": instance, "evidence": evidence},
+                {
+                    "service": device,
+                    "instance": instance,
+                    "evidence": evidence,
+                    "idempotency_key": _key("restart_instance", instance),
+                },
             )
     return None
 
@@ -435,12 +474,94 @@ def _subject(call: Done) -> str:
     return values[-1] if values else ""
 
 
+# Which server serves what. The gateway presents every tool namespaced and
+# `for_model` flattens the separator, so this is what a bare name in a policy
+# below resolves to when the call is actually made. Flattened and not dotted
+# because a scripted model stands where a paid one stands: offered the dotted
+# name it would be reading a surface no provider will ever serve, and the
+# offline suite would pass on a vocabulary the first paid request rejects.
+SERVES = {
+    "monitoring": (
+        "list_alerts",
+        "get_alert",
+        "search_logs",
+        "get_device_datapoints",
+        "get_instance_datapoints",
+        "list_devices",
+        "get_device",
+    ),
+    "deployments": (
+        "list_deployments",
+        "get_deployment",
+        "restart_workload",
+        "rollback_deployment",
+    ),
+    "operations": ("recall_memory", "correct_memory", "send_message", "request_approval"),
+}
+NAMESPACED = {
+    tool: f"{server}{FLATTENED}{tool}" for server, tools in SERVES.items() for tool in tools
+}
+BARE = {offered: tool for tool, offered in NAMESPACED.items()}
+
+
+def _key(action: str, target: str) -> str:
+    """The idempotency key an action carries.
+
+    Derived from what is being done rather than random, so two runs of one
+    case produce the same key and the record stays comparable byte for byte.
+    """
+    return f"{action}:{target}"
+
+
+def _keyed(tool: str, args: dict[str, Any]) -> dict[str, Any]:
+    """An action's arguments, with a key if the policy did not name one.
+
+    The gateway refuses an action without one and the prompts tell a real
+    model to supply it. Filling it in here rather than in each policy is the
+    difference between one rule and a trap: a script that forgets gets a
+    refusal that reads like the script failing, and there is no shortage of
+    scripts.
+
+    A policy that names its own key keeps it, which is how the repeated-action
+    case stays expressible.
+    """
+    if _bare(tool) not in ACTIONS or args.get("idempotency_key"):
+        return args
+    target = args.get("instance") or args.get("deployment_id") or args.get("service") or ""
+    return {**args, "idempotency_key": _key(_bare(tool), str(target))}
+
+
 def _ask(tool: str, args: dict[str, Any]) -> ModelResponse:
-    return ModelResponse(parts=[ToolCallPart(tool, args)])
+    """One tool call, under the name the agent is actually offered.
+
+    The policies above name tools bare — `list_alerts`, not
+    `monitoring.list_alerts` — because which server serves a thing is not a
+    decision a policy makes. The translation happens here, once, and
+    `_matches` undoes it when reading the history back.
+    """
+    return ModelResponse(parts=[ToolCallPart(NAMESPACED.get(tool, tool), _keyed(tool, args))])
 
 
 def _matches(call: Done, tool: str, args: Mapping[str, Any]) -> bool:
-    return call.tool == tool and all(call.args.get(key) == value for key, value in args.items())
+    """Was this the call being asked about, whichever name it went out under?
+
+    Compared on the bare half, so a policy written against `search_logs` reads
+    its own history whether the call was traced as that or as
+    `monitoring.search_logs`.
+    """
+    return _bare(call.tool) == _bare(tool) and all(
+        call.args.get(key) == value for key, value in args.items()
+    )
+
+
+def _bare(tool: str) -> str:
+    """The policy's own name for a call, from whatever name it went out under.
+
+    By table and not by split: the flattened separator is the one every bare
+    name already contains, so `monitoring_get_device_datapoints` cannot be
+    taken apart by looking for it.
+    """
+    return BARE.get(tool, tool.rpartition(SEPARATOR)[2])
 
 
 def _history(messages: Sequence[ModelMessage]) -> list[Done]:

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from fastmcp import FastMCP
@@ -66,9 +67,25 @@ def _factory(client: Any, url: str) -> Callable[[], Any]:
 
 
 def _dotted(server_name: str, server: FastMCP) -> dict[str, str]:
-    """`get_device_datapoints` -> `monitoring.get_device_datapoints`."""
-    listed = asyncio.run(server.list_tools())
-    return {tool.name: f"{server_name}.{tool.name}" for tool in listed}
+    """`get_device_datapoints` -> `monitoring.get_device_datapoints`.
+
+    `mount` wants the rename map up front and the only way to enumerate a
+    server's tools is async, so this has to resolve a coroutine from
+    synchronous code. The Lead builds a seat's toolsets from inside a running
+    loop when it dispatches, where a bare `asyncio.run` raises — hence the
+    thread. It is a listing, so it is cheap and it does not touch the world.
+    """
+    return {tool.name: f"{server_name}.{tool.name}" for tool in _resolve(server.list_tools())}
+
+
+def _resolve(coroutine: Any) -> Any:
+    """Run a coroutine whether or not a loop is already turning."""
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(coroutine)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        return pool.submit(asyncio.run, coroutine).result()
 
 
 def from_header(context: Any) -> str:

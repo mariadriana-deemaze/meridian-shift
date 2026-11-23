@@ -14,6 +14,7 @@ import secrets
 from collections.abc import Callable
 from typing import Any
 
+import anyio
 from fastmcp import FastMCP
 from fastmcp.server.auth.providers.jwt import StaticTokenVerifier
 from fastmcp.server.middleware import Middleware, MiddlewareContext
@@ -80,15 +81,26 @@ class TraceStamp(Middleware):
     The result is rebuilt rather than mutated so the numbers reach the text
     content too. That text is all the model ever sees, and it cannot cite a
     step it cannot read.
+
+    One instance serves every server of a world, because the trace they append
+    to is one list and the lock below is what makes a position in it mean
+    something. A model asks for several tools in one turn and they are run
+    together; measuring the trace's length around an `await` then attributes
+    one entry to whichever call returned first and leaves the rest of the turn
+    unnumbered — reads that happened, which the model cannot cite and
+    `justified` cannot judge. Nothing is lost by serialising: `_run` is
+    synchronous, so the world was never working on two calls at once.
     """
 
     def __init__(self, tools: MeridianTools) -> None:
         self.tools = tools
+        self.one_at_a_time = anyio.Lock()
 
     async def on_call_tool(self, context: MiddlewareContext[Any], call_next: Any) -> ToolResult:
-        before = len(self.tools.trace)
-        result: ToolResult = await call_next(context)
-        added = self.tools.trace[before:]
+        async with self.one_at_a_time:
+            before = len(self.tools.trace)
+            result: ToolResult = await call_next(context)
+            added = self.tools.trace[before:]
         if len(added) != 1 or result.structured_content is None:
             # Nothing traced, or no room to put the numbers. Say nothing: a
             # guessed step is evidence that was never gathered.
@@ -105,11 +117,12 @@ def build_http_servers(incident: Incident, tokens: dict[str, str]) -> dict[str, 
     restart through `deployments` moves the metrics `monitoring` returns, and a
     recall through `operations` lands in the same trace as both.
     """
+    stamp = TraceStamp(incident.tools)
     servers = {
-        name: _stamped(build, incident.tools, verifier_for(incident, name, tokens))
+        name: _stamped(build, verifier_for(incident, name, tokens), stamp)
         for name, (build, _) in VENDOR_SERVERS.items()
     }
-    servers[OPERATIONS] = _ours(incident.tools, incident.memory, team_of(incident), tokens)
+    servers[OPERATIONS] = _ours(incident.tools, incident.memory, team_of(incident), tokens, stamp)
     return servers
 
 
@@ -127,9 +140,10 @@ def build_local_servers(
     disabled has no notes to recall, and a tool that answers nothing whatever
     it is asked is worse than one the model was never offered.
     """
-    servers = {name: _stamped(build, tools, None) for name, (build, _) in VENDOR_SERVERS.items()}
+    stamp = TraceStamp(tools)
+    servers = {name: _stamped(build, None, stamp) for name, (build, _) in VENDOR_SERVERS.items()}
     if memory is not None:
-        servers[OPERATIONS] = _ours(tools, memory, team, None)
+        servers[OPERATIONS] = _ours(tools, memory, team, None, stamp)
     return servers
 
 
@@ -139,7 +153,9 @@ def team_of(incident: Incident) -> str:
     return str(incident.identity["team"])
 
 
-def _ours(tools: MeridianTools, memory: MemoryStore, team: str, tokens: Any) -> FastMCP:
+def _ours(
+    tools: MeridianTools, memory: MemoryStore, team: str, tokens: Any, stamp: TraceStamp
+) -> FastMCP:
     auth = (
         None
         if tokens is None
@@ -148,11 +164,11 @@ def _ours(tools: MeridianTools, memory: MemoryStore, team: str, tokens: Any) -> 
         )
     )
     server = operations.build(tools, memory, team, auth=auth)
-    server.add_middleware(TraceStamp(tools))
+    server.add_middleware(stamp)
     return server
 
 
-def _stamped(build: Callable[..., FastMCP], tools: MeridianTools, auth: Any) -> FastMCP:
-    server = build(tools, auth=auth)
-    server.add_middleware(TraceStamp(tools))
+def _stamped(build: Callable[..., FastMCP], auth: Any, stamp: TraceStamp) -> FastMCP:
+    server = build(stamp.tools, auth=auth)
+    server.add_middleware(stamp)
     return server

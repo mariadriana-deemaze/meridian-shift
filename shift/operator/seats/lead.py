@@ -27,7 +27,7 @@ from pydantic_ai.toolsets import AbstractToolset, FunctionToolset
 from pydantic_ai.usage import UsageLimits
 
 from meridian.agent_runtime import IncidentDeps
-from shift.operator.client import TraceMirror, local_toolsets, toolsets_for
+from shift.operator.client import TraceMirror, for_model, gated_toolsets, toolsets_for
 from shift.operator.contracts import IncidentReport, Verdict
 from shift.operator.facts import describe
 from shift.operator.gates import authorize, justified
@@ -37,10 +37,9 @@ from shift.operator.seats import triage as triage_seat
 from shift.world.servers import build_local_servers
 
 SEAT = "lead"
-OPERATIONS = "operations"
 
-# What the Lead may reach on `operations`. Everything else on that server, and
-# every vendor server, belongs to another seat.
+# What the Lead may reach, kept as documentation of the seat's shape. The
+# enforcement is the gateway's `SEAT_TOOLS`; this is what the tests read.
 LEAD_TOOLS = frozenset({"recall_memory", "correct_memory", "send_message"})
 
 DEFAULT_BUDGET = 20
@@ -98,24 +97,27 @@ def toolsets(
     mirror: TraceMirror | None = None,
     models: dict[str, str] | None = None,
 ) -> list[AbstractToolset[IncidentDeps]]:
-    """Memory, outbound, and the two seats the Lead can reach."""
+    """Memory, outbound, and the two seats the Lead can reach.
+
+    The narrowing used to happen here, by keeping the `operations` toolset and
+    filtering it to three names. Through the gateway there is one toolset and
+    its id says nothing, so that filter would have kept everything or nothing
+    depending on how it was written. `SEAT_TOOLS["lead"]` is the list now, and
+    it is the same list the containers enforce.
+    """
     mirror = mirror if mirror is not None else TraceMirror()
     models = models or seat_models()
     if endpoints is None:
-        servers = local_toolsets(build_local_servers(deps.tools, deps.memory, _team(deps)), mirror)
+        mine = gated_toolsets(
+            SEAT, build_local_servers(deps.tools, deps.memory, _team(deps)), mirror
+        )
     else:
-        servers = toolsets_for(SEAT, endpoints, tokens or {}, mirror)
-
-    mine = [toolset.filtered(_lead_tools) for toolset in servers if str(toolset.id) == OPERATIONS]
-    return [*mine, _delegations(deps, endpoints, tokens, mirror, models)]
+        mine = toolsets_for(SEAT, endpoints, tokens or {}, mirror)
+    return for_model([*mine, _delegations(deps, endpoints, tokens, mirror, models)])
 
 
 def _team(deps: IncidentDeps) -> str:
     return str(deps.identity.get("team", ""))
-
-
-async def _lead_tools(ctx: Any, tool: Any) -> bool:
-    return tool.name in LEAD_TOOLS
 
 
 def _delegations(

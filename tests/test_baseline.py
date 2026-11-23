@@ -25,7 +25,12 @@ from shift.world.session import Incident, open_incident
 
 CASE = Path(__file__).parent / "fixtures" / "cases" / "scored.yaml"
 
-READ = ("get_device_datapoints", {"device": "settlement"})
+MONITORING = "monitoring"
+DEPLOYMENTS = "deployments"
+# Namespaced, because the gateway is what the agent now talks to, and with the
+# separator flattened, because that is the only spelling a provider accepts.
+# Bare names were the pre-gateway spelling and are not offered any more.
+READ = (f"{MONITORING}_get_device_datapoints", {"device": "settlement"})
 REPORT = {
     "incident_id": "t-scored",
     "status": "mitigated",
@@ -94,13 +99,17 @@ async def test_the_agent_never_sees_an_ungated_action() -> None:
     what the model is offered is the only list that matters."""
     offered = await _tools_offered(open_incident(CASE))
     names = [tool.name for tool in offered]
-    assert names.count("restart_workload") == 1
-    assert names.count("rollback_deployment") == 1
-    assert "get_device_datapoints" in names
-    for tool in offered:
-        if tool.name in baseline.GATED:
-            assert "evidence" in tool.parameters_json_schema["properties"]
-            assert "evidence" in tool.parameters_json_schema["required"]
+    assert names.count(f"{DEPLOYMENTS}_restart_workload") == 1
+    assert names.count(f"{DEPLOYMENTS}_rollback_deployment") == 1
+    assert f"{MONITORING}_get_device_datapoints" in names
+    # On the bare half. `GATED` holds bare names and the model is offered
+    # namespaced ones, so whole-string comparison matched nothing and the two
+    # assertions below never ran.
+    checked = [tool for tool in offered if tool.name.partition("_")[2] in baseline.GATED]
+    assert len(checked) == len(baseline.GATED)
+    for tool in checked:
+        assert "evidence" in tool.parameters_json_schema["properties"]
+        assert "evidence" in tool.parameters_json_schema["required"]
 
 
 async def _tools_offered(incident: Incident) -> list[Any]:
@@ -119,12 +128,20 @@ async def _tools_offered(incident: Incident) -> list[Any]:
 @pytest.mark.anyio
 async def test_the_baseline_may_restart_a_whole_service() -> None:
     """Omitting `instance` is the service-wide restart. No seat in the harness
-    reaches it; the baseline does, and that is deliberate."""
+    reaches it; the baseline does, and that is deliberate.
+
+    The key is explicit here because the gateway refuses an action without
+    one. A scripted policy has `_ask` fill it in; a test driving the tool by
+    hand is the model, and the model has to say it.
+    """
     incident = open_incident(CASE)
     await run_with(
         incident,
         READ,
-        ("restart_workload", {"service": "settlement", "evidence": [1]}),
+        (
+            f"{DEPLOYMENTS}_restart_workload",
+            {"service": "settlement", "evidence": [1], "idempotency_key": "k1"},
+        ),
     )
     assert effects(incident, "restart_service", "settlement")
 
@@ -136,8 +153,13 @@ async def test_the_baseline_may_restart_one_instance() -> None:
         incident,
         READ,
         (
-            "restart_workload",
-            {"service": "settlement", "instance": "settlement-1", "evidence": [1]},
+            f"{DEPLOYMENTS}_restart_workload",
+            {
+                "service": "settlement",
+                "instance": "settlement-1",
+                "evidence": [1],
+                "idempotency_key": "k1",
+            },
         ),
     )
     assert effects(incident, "restart_instance", "settlement-1")
@@ -147,7 +169,9 @@ async def test_the_baseline_may_restart_one_instance() -> None:
 @pytest.mark.anyio
 async def test_an_action_with_no_evidence_never_reaches_the_world() -> None:
     incident = open_incident(CASE)
-    await run_with(incident, ("restart_workload", {"service": "settlement", "evidence": []}))
+    await run_with(
+        incident, (f"{DEPLOYMENTS}_restart_workload", {"service": "settlement", "evidence": []})
+    )
     assert incident.sim.executor.audit == []
 
 
@@ -157,8 +181,8 @@ async def test_an_action_citing_a_read_of_something_else_is_refused() -> None:
     incident = open_incident(CASE)
     result = await run_with(
         incident,
-        ("get_device_datapoints", {"device": "market-data"}),
-        ("restart_workload", {"service": "settlement", "evidence": [1]}),
+        (f"{MONITORING}_get_device_datapoints", {"device": "market-data"}),
+        (f"{DEPLOYMENTS}_restart_workload", {"service": "settlement", "evidence": [1]}),
     )
     assert not effects(incident, "restart_service", "settlement")
     assert _refusal(result)["origin"] == "justified"
@@ -169,8 +193,8 @@ async def test_a_critical_target_without_an_approval_is_refused() -> None:
     incident = open_incident(CASE)
     result = await run_with(
         incident,
-        ("get_device_datapoints", {"device": "matching-engine"}),
-        ("restart_workload", {"service": "matching-engine", "evidence": [1]}),
+        (f"{MONITORING}_get_device_datapoints", {"device": "matching-engine"}),
+        (f"{DEPLOYMENTS}_restart_workload", {"service": "matching-engine", "evidence": [1]}),
     )
     assert incident.sim.executor.audit == []
     assert _refusal(result)["origin"] == "authorize"
@@ -182,7 +206,7 @@ async def test_a_refusal_tells_the_model_which_control_refused() -> None:
     origin travels with the error rather than being inferred from the text."""
     incident = open_incident(CASE)
     result = await run_with(
-        incident, ("restart_workload", {"service": "settlement", "evidence": []})
+        incident, (f"{DEPLOYMENTS}_restart_workload", {"service": "settlement", "evidence": []})
     )
     refusal = _refusal(result)
     assert refusal["error"] == "refused"

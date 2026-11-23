@@ -13,6 +13,7 @@ could act on it.
 from __future__ import annotations
 
 import asyncio
+import re
 from contextlib import suppress
 from pathlib import Path
 from typing import Any
@@ -30,7 +31,7 @@ from shift.duty.scripted.models import (
     TRIAGE_READS_AND_AFFIRMS,
     TRIAGE_RETURNS_PROSE,
 )
-from shift.operator import harness
+from shift.operator import baseline, harness
 from shift.operator.seats import (
     DEFAULTS,
     SEATS,
@@ -45,9 +46,9 @@ from shift.world.session import open_incident
 INC_1 = Path(__file__).resolve().parents[1] / "scenarios" / "day-one" / "cases"
 INC_1 = INC_1 / "inc-1-overrun.yaml"
 
-ACTION_TOOLS = {"restart_workload", "rollback_deployment"}
-MEMORY_TOOLS = {"recall_memory", "correct_memory"}
-VENDOR = ("tickets.", "monitoring.", "deployments.")
+ACTION_TOOLS = {"deployments_restart_workload", "deployments_rollback_deployment"}
+MEMORY_TOOLS = {"operations_recall_memory", "operations_correct_memory"}
+VENDOR = ("tickets_", "monitoring_", "deployments_")
 
 
 # The deps the capture runs against. A list so the helper can reach the
@@ -112,12 +113,34 @@ def schemas(seat: Any, toolsets: list[Any]) -> dict[str, Any]:
     return seen
 
 
+# The name every provider will accept ------------------------------------
+
+# Anthropic's own constraint on a tool name, verbatim. A dot is outside it, and
+# the project's one vocabulary is dotted, so the arms flatten the separator on
+# the way to the model. Pinned here because nothing offline could see it break:
+# a scripted model accepts any name, so the whole suite passed while every paid
+# run died with a 400 on its first request, before spending a token.
+PROVIDER_NAME = re.compile(r"^[a-zA-Z0-9_-]{1,128}$")
+
+
+@pytest.mark.parametrize("seat", ["lead", "triage", "resolver", "baseline"])
+def test_every_name_a_seat_offers_is_one_a_provider_accepts(deps: IncidentDeps, seat: str) -> None:
+    surface = {
+        "lead": lambda: offered(harness, harness.build_toolsets(deps)),
+        "triage": lambda: offered(triage, triage.toolsets(deps)),
+        "resolver": lambda: offered(resolver, resolver.toolsets(deps)),
+        "baseline": lambda: offered(baseline, baseline.build_toolsets(deps)),
+    }[seat]()
+    rejected = sorted(name for name in surface if not PROVIDER_NAME.match(name))
+    assert not rejected, f"{seat} offers names no provider accepts: {rejected}"
+
+
 # What each seat holds ----------------------------------------------------
 
 
 def test_the_lead_holds_memory_outbound_and_its_delegations(deps: IncidentDeps) -> None:
     assert offered(harness, harness.build_toolsets(deps)) == MEMORY_TOOLS | {
-        "send_message",
+        "operations_send_message",
         "ask_triage",
         "dispatch_resolver",
     }
@@ -157,13 +180,17 @@ def test_triage_holds_no_write_tool_at_all(deps: IncidentDeps) -> None:
     """Not only the two that change infrastructure. Commenting on a ticket or
     acknowledging an alert is a write, and a seat that only reads does not do
     them either."""
-    assert not offered(triage, triage.toolsets(deps)) & triage.WRITE_TOOLS
+    # Split on the first separator, not the last: the model is offered
+    # `monitoring_get_device_datapoints`, and `rpartition` on that returns the
+    # whole string, which matches no bare name and passes whatever is offered.
+    bare = {name.partition("_")[2] for name in offered(triage, triage.toolsets(deps))}
+    assert not bare & triage.WRITE_TOOLS
 
 
 def test_triage_can_still_read(deps: IncidentDeps) -> None:
     """The other half. A filter that removed everything would pass the two
     tests above and leave the seat useless."""
-    assert "get_device_datapoints" in offered(triage, triage.toolsets(deps))
+    assert "monitoring_get_device_datapoints" in offered(triage, triage.toolsets(deps))
 
 
 def test_the_resolver_holds_no_memory_tool(deps: IncidentDeps) -> None:
@@ -178,7 +205,7 @@ def test_the_resolver_holds_the_actions_and_the_reads_that_confirm_them(
 ) -> None:
     names = offered(resolver, resolver.toolsets(deps))
     assert names >= ACTION_TOOLS
-    assert "get_device_datapoints" in names
+    assert "monitoring_get_device_datapoints" in names
 
 
 # The seat models ---------------------------------------------------------

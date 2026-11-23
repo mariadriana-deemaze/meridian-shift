@@ -106,6 +106,16 @@ def test_the_record_round_trips_and_holds_no_clock(shift: ShiftRecord) -> None:
     assert ShiftRecord.from_json(shift.to_json()) == shift
 
 
+def test_running_twice_into_one_directory_is_the_same_day_twice(tmp_path: Path) -> None:
+    """Not a day that inherits its own notes. The store lives in the run
+    directory, so a second run would otherwise open the first one's and the
+    record would hold a correction of a correction — and the command that
+    writes the milestone record names an explicit directory."""
+    first = run_shift(DAY_ONE, out=tmp_path)
+    second = run_shift(DAY_ONE, out=tmp_path)
+    assert comparable(first) == comparable(second)
+
+
 def test_two_shifts_write_the_same_record(tmp_path: Path) -> None:
     """The gate. Scripted and offline, so a difference between two runs of one
     day is a difference in the code."""

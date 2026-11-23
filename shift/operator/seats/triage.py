@@ -18,13 +18,14 @@ from pydantic_ai import Agent
 from pydantic_ai.toolsets import AbstractToolset
 
 from meridian.agent_runtime import IncidentDeps
-from shift.operator.client import TraceMirror, local_toolsets, toolsets_for
+from shift.operator.client import TraceMirror, for_model, gated_toolsets, toolsets_for
 from shift.world.servers import build_local_servers
 
 SEAT = "triage"
 
-# What a read is. Anything that changes the world is a different seat's job,
-# and `filtered` is what makes that true of the tools rather than the prompt.
+# What a read is not. Kept as documentation of the seat's shape and as the
+# source the gateway's own list was written from; the enforcement is there,
+# not here, so this name is read by tests rather than by the toolset.
 WRITE_TOOLS = frozenset(
     {
         "restart_workload",
@@ -81,7 +82,12 @@ def toolsets(
     tokens: dict[str, str] | None = None,
     mirror: TraceMirror | None = None,
 ) -> list[AbstractToolset[IncidentDeps]]:
-    """The vendor servers, reads only.
+    """The vendor servers, reads only — and the gateway is what makes that true.
+
+    The filter used to be here, matching bare tool names. Through the gateway
+    the names arrive namespaced, so a local filter would silently match
+    nothing while looking like a defence. `SEAT_TOOLS["triage"]` holds the
+    list now, in one place, enforced the same way offline and in a container.
 
     One mirror for the whole incident, passed in. Triage's reads are the
     evidence the Lead's gates check, so a mirror of its own would leave
@@ -89,11 +95,7 @@ def toolsets(
     """
     mirror = mirror if mirror is not None else TraceMirror()
     if endpoints is None:
-        vendor = local_toolsets(build_local_servers(deps.tools), mirror)
+        found = gated_toolsets(SEAT, build_local_servers(deps.tools), mirror)
     else:
-        vendor = toolsets_for(SEAT, endpoints, tokens or {}, mirror)
-    return [toolset.filtered(_reads_only) for toolset in vendor]
-
-
-async def _reads_only(ctx: Any, tool: Any) -> bool:
-    return tool.name not in WRITE_TOOLS
+        found = toolsets_for(SEAT, endpoints, tokens or {}, mirror)
+    return for_model(list(found))

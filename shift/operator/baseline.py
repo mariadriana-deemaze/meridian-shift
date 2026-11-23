@@ -16,7 +16,7 @@ from pydantic_ai.mcp import MCPToolset
 from pydantic_ai.toolsets import AbstractToolset, FunctionToolset
 
 from meridian.agent_runtime import IncidentDeps
-from shift.operator.client import TraceMirror, local_toolsets, toolsets_for
+from shift.operator.client import TraceMirror, for_model, gated_toolsets, toolsets_for
 from shift.operator.contracts import IncidentReport, Verdict
 from shift.operator.facts import describe
 from shift.operator.gates import authorize, justified
@@ -42,6 +42,10 @@ is not evidence. A read that returned an error is not evidence.
 When you are done, report. `evidence` in the report is step numbers, never
 prose. If you could not find the cause, say so in `status` and list what you
 could not establish in `gaps` rather than guessing.
+
+Every action takes an `idempotency_key`. Choose one that names what you are
+doing to what — the same action on the same target twice is one effect, and
+the key is how the world knows that.
 """
 
 
@@ -51,6 +55,7 @@ could not establish in `gaps` rather than guessing.
 # does.
 RESTART = {True: "restart_instance", False: "restart_service"}
 ROLLBACK = "rollback_change"
+DEPLOYMENTS = "deployments"
 
 
 def build_agent(model: Any) -> Agent[IncidentDeps, IncidentReport]:
@@ -92,13 +97,15 @@ def build_toolsets(
     """
     mirror = mirror if mirror is not None else TraceMirror()
     if endpoints is None:
-        vendor = local_toolsets(
-            build_local_servers(deps.tools, deps.memory, str(deps.identity["team"])), mirror
+        vendor = gated_toolsets(
+            SEAT,
+            build_local_servers(deps.tools, deps.memory, str(deps.identity["team"])),
+            mirror,
         )
     else:
         vendor = toolsets_for(SEAT, endpoints, tokens or {}, mirror)
     readable = [toolset.filtered(_not_gated) for toolset in vendor]
-    return [*readable, _actions(_by_id(vendor), mirror)]
+    return for_model([*readable, _actions(vendor[0], mirror)])
 
 
 def after_run(report: Any, deps: IncidentDeps) -> None:
@@ -112,19 +119,25 @@ def after_run(report: Any, deps: IncidentDeps) -> None:
     return None
 
 
-def _by_id(toolsets: list[MCPToolset[Any]]) -> dict[str, MCPToolset[Any]]:
-    return {str(toolset.id): toolset for toolset in toolsets}
-
-
 async def _not_gated(ctx: RunContext[IncidentDeps], tool: Any) -> bool:
-    return tool.name not in GATED
+    """Hide the raw action tools; the gated ones of the same name replace them.
+
+    Matched on the bare half of the namespaced name, because through the
+    gateway a tool arrives as `deployments.restart_workload`. Comparing the
+    whole string against a bare name matches nothing, and the agent is then
+    offered both the raw tool and the gated one — which pydantic-ai refuses
+    outright as a name conflict, loudly, which is the one mercy here.
+    """
+    return tool.name.rpartition(".")[2] not in GATED
 
 
-def _actions(
-    vendor: dict[str, MCPToolset[Any]], mirror: TraceMirror
-) -> FunctionToolset[IncidentDeps]:
-    """The two action tools, each gated before the vendor call leaves."""
-    deployments = vendor["deployments"]
+def _actions(door: MCPToolset[Any], mirror: TraceMirror) -> FunctionToolset[IncidentDeps]:
+    """The two action tools, each gated before the call leaves.
+
+    One toolset now rather than a dict keyed by server: everything goes
+    through the gateway, and the server is the first half of the tool's name.
+    """
+    deployments = door
 
     async def restart_workload(
         ctx: RunContext[IncidentDeps],
@@ -166,7 +179,15 @@ def _actions(
             {"deployment_id": deployment_id, "idempotency_key": idempotency_key},
         )
 
-    return FunctionToolset([restart_workload, rollback_deployment], id="actions")
+    # Named the way the gateway names everything else. The model sees one
+    # vocabulary: `monitoring.get_device_datapoints` to read and
+    # `deployments.restart_workload` to act, rather than dotted reads beside
+    # bare actions. These replace the raw tools of the same name, which
+    # `_not_gated` hides.
+    actions = FunctionToolset[IncidentDeps]([], id="actions")
+    actions.add_function(restart_workload, name=f"{DEPLOYMENTS}.restart_workload")
+    actions.add_function(rollback_deployment, name=f"{DEPLOYMENTS}.rollback_deployment")
+    return actions
 
 
 async def _gated(
@@ -194,8 +215,12 @@ async def _gated(
             return _refused(verdict)
 
     sent = {key: value for key, value in arguments.items() if value is not None}
-    result = await toolset.direct_call_tool(tool, sent)
-    mirror.record(f"deployments.{tool}", sent, result)
+    # The namespaced name, because the toolset is the gateway and that is
+    # what it answers to. The mirror records the same string the world's trace
+    # holds, which is what `justified` reads.
+    named = f"deployments.{tool}"
+    result = await toolset.direct_call_tool(named, sent)
+    mirror.record(named, sent, result)
     return dict(result) if isinstance(result, Mapping) else {"result": result}
 
 

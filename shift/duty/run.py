@@ -214,14 +214,20 @@ def refusals_in(messages: Sequence[Any]) -> list[dict[str, Any]]:
 
     The only place they exist. A refusal never reaches the world, so it is in
     neither the trace nor the action log, and the tool return the model read is
-    the whole record of it. Each carries its `origin`, which is what lets the
-    replay say *which* control refused rather than only that something did.
+    the whole record of it.
+
+    Matched on `origin` rather than on `error == "refused"`. The gates say
+    `refused`; the gateway says what it refused *for* —
+    `idempotency_key_required`, `tool_not_available_to_seat` — and keying on
+    the one word would have recorded three controls and silently dropped two.
+    `origin` is the field every control carries, which is why it is never
+    optional.
     """
     found: list[dict[str, Any]] = []
     for message in messages:
         for part in message.parts:
             content = getattr(part, "content", None) if part.part_kind == "tool-return" else None
-            if isinstance(content, dict) and content.get("error") == "refused":
+            if isinstance(content, dict) and content.get("origin") and content.get("error"):
                 found.append({"tool": part.tool_name, **content})
     return found
 
@@ -302,6 +308,9 @@ def run_shift(
     `scripts` overrides what drives a named incident, which is how a test asks
     for a day where the first one goes badly.
 
+    Re-running into one directory starts from an empty store rather than the
+    one the last run left, so the same command twice is the same record.
+
     Snapshot paths are stored relative to the run directory and with forward
     slashes. An absolute path would differ between two runs of one day and
     break the byte comparison that is this suite's whole point, and it would
@@ -311,7 +320,14 @@ def run_shift(
 
     where = Path(out) if out else RUNS / datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     where.mkdir(parents=True, exist_ok=True)
-    day = Shift(Path(directory) / SHIFT_FILE, memory_path=where / "memory.db")
+
+    # A shift starts with an empty store. Without this, running twice into one
+    # `--out` opens the store the last run left and the day inherits its own
+    # notes — the second record holds a correction of a correction, and the
+    # command that writes the milestone record uses an explicit `--out`.
+    store = where / "memory.db"
+    store.unlink(missing_ok=True)
+    day = Shift(Path(directory) / SHIFT_FILE, memory_path=store)
 
     # What drives each incident offline. A day of `CAREFUL` would have the
     # second one believing the note, because reading the board and acting on
