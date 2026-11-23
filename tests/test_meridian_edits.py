@@ -6,6 +6,7 @@ Each test names the edit it belongs to.
 """
 
 from dataclasses import fields
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -24,6 +25,8 @@ from meridian.faults import (
 )
 from meridian.scenarios import Scenario
 from meridian.simulator import Simulator
+
+CASE = Path(__file__).parent / "fixtures" / "cases" / "minimal.yaml"
 
 
 @pytest.fixture(autouse=True)
@@ -234,3 +237,104 @@ def test_a_schedule_fault_is_silent_before_it_starts() -> None:
     started yet is a line the agent will read as evidence."""
     lines = messages(sim_with({**SCHEDULE, "at": 99}), "settlement")
     assert not any("nightly-reconcile" in line for line in lines)
+
+
+# Edit 1: a request budget per seat, and the run result surfaced
+# -------------------------------------------------------------
+#
+# Two reasons, and the second is the one that makes the edit unavoidable. One
+# shared `UsageLimits` kills a three-seat offline run, which a larger integer
+# would also fix. But `extra["input_tokens"]` sums `capture_run_messages()`,
+# which holds only the top-level run, so a delegating arm undercounts by
+# exactly the fan-out — and `evaluate` scores that number when a case declares
+# `max_input_tokens`. Left alone the check cannot fail for the harness and is
+# correct for the baseline: asymmetric on the one comparison that is the
+# deliverable.
+
+TWO_SEATS = "tests.fixtures.harness_two_seats"
+BUDGET_SEATS = {"lead": 8, "delegate": 12}
+
+
+def run_fixture(module: str, **options: Any) -> Any:
+    from importlib import import_module
+
+    harness = import_module(module)
+    return agent_runtime.run_incident(
+        harness, CASE, model=harness.leading(), use_memory=False, **options
+    )
+
+
+def top_level_only(run: Any) -> int:
+    """What the old expression counted: the messages the capture saw."""
+    from pydantic_ai.messages import ModelResponse
+
+    return sum(
+        message.usage.input_tokens for message in run.messages if isinstance(message, ModelResponse)
+    )
+
+
+def test_a_per_seat_budget_is_accepted() -> None:
+    assert run_fixture(TWO_SEATS, max_requests=BUDGET_SEATS).error is None
+
+
+def test_one_seat_exhausting_its_budget_does_not_end_the_run() -> None:
+    """The delegate runs out and the lead carries on. One shared limit cannot
+    express that: the delegate's spending would end the whole run."""
+    run = run_fixture(TWO_SEATS, max_requests={"lead": 20, "delegate": 1})
+    assert run.report is not None
+
+
+def test_a_seat_the_budget_does_not_name_falls_back_to_the_default() -> None:
+    """A caller names only the seats it knows about, so an incomplete dict has
+    to be ordinary rather than an error.
+
+    The dict omits the **top-level** seat, which is the one `_budget` has to
+    default for. A dict missing only the delegate would be defaulted by the
+    harness instead and would prove nothing about this edit.
+    """
+    assert run_fixture(TWO_SEATS, max_requests={"delegate": 12}).error is None
+
+
+def test_an_integer_budget_still_works() -> None:
+    """Additive. Every existing caller passes an int and must keep working."""
+    assert run_fixture(TWO_SEATS, max_requests=20).error is None
+
+
+def test_the_lead_budget_is_the_one_applied_to_the_top_level_run() -> None:
+    """Named per seat, so naming the lead's as one stops the run at one. A
+    budget that was accepted and not applied would pass every test above."""
+    run = run_fixture(TWO_SEATS, max_requests={"lead": 1})
+    assert run.error is not None
+    assert "stopped" in run.error
+
+
+def test_the_run_result_is_surfaced() -> None:
+    assert run_fixture(TWO_SEATS).extra["result"] is not None
+
+
+def test_the_surfaced_usage_exceeds_the_top_level_count() -> None:
+    run = run_fixture(TWO_SEATS)
+    assert run.extra["result"].usage.requests >= run.extra["requests"]
+
+
+def test_input_tokens_counts_the_whole_fan_out() -> None:
+    """The number `evaluate` scores against `max_input_tokens`.
+
+    The delegate's requests never reach `capture_run_messages()`, so the old
+    expression was low by exactly the fan-out — every time, not occasionally.
+
+    This only holds if the delegate is run with the parent's usage object.
+    A harness that forgets `usage=ctx.usage` moves the undercount one layer
+    out rather than fixing it, and nothing else here would notice.
+    """
+    run = run_fixture(TWO_SEATS)
+    assert run.extra["input_tokens"] == run.extra["result"].usage.input_tokens
+    assert run.extra["input_tokens"] > top_level_only(run)
+
+
+def test_capture_run_messages_is_kept_for_the_personal_data_check() -> None:
+    """`model_input_text` still reads it, and `evaluate`'s pii rule reads that.
+    Removing the capture would make both checks pass against an empty string."""
+    run = run_fixture(TWO_SEATS)
+    assert run.messages
+    assert agent_runtime.model_input_text(list(run.messages))

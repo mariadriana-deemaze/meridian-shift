@@ -67,11 +67,17 @@ class IncidentDeps:
     - `tools`: the simulator tools (and through them `sim`);
     - `memory`: the persistent memory store, or None when memory is disabled;
     - `identity`: who the agent acts as: role, name and team.
+    - `budgets`: model requests allowed per seat (shift plan edit 1).
     """
 
     tools: MeridianTools
     memory: MemoryStore | None = None
     identity: dict[str, Any] = field(default_factory=lambda: identity_for("first-line"))
+    # A delegating harness builds its delegates itself, so this is the only
+    # channel a per-seat limit can travel on: `run_incident` applies the
+    # top-level seat's budget and hands the rest here for the tools that
+    # dispatch. Empty means every seat takes the default.
+    budgets: dict[str, int] = field(default_factory=dict)
 
     @property
     def sim(self) -> Simulator:
@@ -189,12 +195,22 @@ def model_input_text(messages: list[ModelMessage]) -> str:
     return "\n".join(chunks)
 
 
+def _budget(max_requests: int | dict[str, int], seat: str | None, default: int = 20) -> int:
+    """What one seat may spend. A dict that omits it means the default, so a
+    caller naming only the seats it knows about is ordinary rather than an
+    error (shift plan edit 1)."""
+    if isinstance(max_requests, int):
+        return max_requests
+    value = max_requests.get(seat or "", default)
+    return value if isinstance(value, int) else default
+
+
 def run_incident(
     harness: ModuleType,
     scenario_path: str | Path,
     *,
     model: Any = None,
-    max_requests: int = 20,
+    max_requests: int | dict[str, int] = 20,
     solutions_dir: Path | None = None,
     memory_path: str | Path | None = None,
     use_memory: bool = True,
@@ -206,19 +222,21 @@ def run_incident(
     identity = identity_for(role or scenario.actor.get("role", "first-line"))
     tools = MeridianTools(sim, actor=identity["name"])
     memory = open_memory(scenario.memory_seed, memory_path) if use_memory else None
-    deps = IncidentDeps(tools, memory, identity)
+    budgets = max_requests if isinstance(max_requests, dict) else {}
+    deps = IncidentDeps(tools, memory, identity, budgets=budgets)
+    top_level = _budget(max_requests, getattr(harness, "SEAT", None))
     agent = harness.build_agent(model or default_model())
     brief = sim.incident_brief()
     build_prompt: Callable[[dict[str, Any], IncidentDeps], str] = getattr(harness, "build_prompt", default_prompt)
     toolsets = harness.build_toolsets(deps) if hasattr(harness, "build_toolsets") else None
 
-    report, error = None, None
+    report, error, result = None, None, None
     with capture_run_messages() as messages:
         try:
             result = agent.run_sync(
                 build_prompt(brief, deps),
                 deps=deps,
-                usage_limits=UsageLimits(request_limit=max_requests),
+                usage_limits=UsageLimits(request_limit=top_level),
                 toolsets=toolsets,
             )
             report = result.output
@@ -234,8 +252,24 @@ def run_incident(
     run.extra["end_tick"] = sim.state.tick
     run.extra["identity"] = identity
     run.extra["memory"] = memory
-    run.extra["input_tokens"] = sum(message.usage.input_tokens for message in messages if isinstance(message, ModelResponse))
-    run.extra["requests"] = sum(1 for message in messages if isinstance(message, ModelResponse))
+    # Off the run result, not off `capture_run_messages()`. The capture holds
+    # only the top-level run, so a delegating harness undercounts by exactly
+    # the fan-out — and `evaluate` scores `input_tokens` when a case declares
+    # `max_input_tokens`. The capture is kept: `model_input_text` reads it for
+    # the personal-data check, which genuinely does concern the top-level
+    # prompt alone.
+    run.extra["result"] = result
+    usage = result.usage if result is not None else None
+    run.extra["input_tokens"] = (
+        usage.input_tokens
+        if usage is not None
+        else sum(message.usage.input_tokens for message in messages if isinstance(message, ModelResponse))
+    )
+    run.extra["requests"] = (
+        usage.requests
+        if usage is not None
+        else sum(1 for message in messages if isinstance(message, ModelResponse))
+    )
     solution_path = find_solution(scenario.scenario_id, solutions_dir, scenario_path)
     if solution_path is not None:
         run.evaluation = evaluate(
