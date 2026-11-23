@@ -325,6 +325,23 @@ def build_control_app(world: World) -> Starlette:
         return JSONResponse(_opened(await world.open(Path(body["case"]))))
 
     @guarded
+    async def tokens_route(request: Request) -> JSONResponse:
+        """The mounted incident's credentials, for the gateway to present.
+
+        The gateway brokers these rather than holding constants: a server
+        reads its granted scopes off the live bearer token, so a token fixed
+        in configuration would override whatever the case granted — and the
+        incident that works by taking a tool away would stop taking anything
+        away.
+
+        Keyed on what is mounted rather than on an id, because the gateway
+        connects upstream without knowing which incident is open. Behind the
+        same shared secret as everything else here.
+        """
+        opened = world.get(world.mounted_id())
+        return JSONResponse({"incident_id": opened.incident.id, "tokens": opened.tokens})
+
+    @guarded
     async def trace_route(request: Request) -> JSONResponse:
         return JSONResponse(world.trace(request.path_params["incident_id"]))
 
@@ -389,6 +406,7 @@ def build_control_app(world: World) -> Starlette:
             Route("/shift/next", next_incident_route, methods=["POST"]),
             Route("/shift/snapshot", snapshot_route, methods=["POST"]),
             Route("/shift/close", close_shift_route, methods=["POST"]),
+            Route("/tokens", tokens_route, methods=["GET"]),
             Route("/incident/{incident_id}/describe", describe_route, methods=["POST"]),
             Route("/incident/{incident_id}/trace", trace_route, methods=["GET"]),
             Route("/incident/{incident_id}/actions", actions_route, methods=["GET"]),

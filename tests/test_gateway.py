@@ -302,3 +302,49 @@ def test_an_unidentified_caller_is_refused_everything() -> None:
     to anything permissive would make the header the security boundary."""
     assert listed_for("unknown") == set()
     assert call_as("unknown", A_READ, {"device": "settlement"})["error"] == policy.NOT_FOR_SEAT
+
+
+def test_the_remote_doors_vocabulary_comes_from_the_committed_lock() -> None:
+    """Not from the upstream. The gateway starts before any incident does, and
+    a server with no incident open has no token to accept — so asking it what
+    it offers answers nothing, and the door comes up serving no tools while
+    looking entirely healthy."""
+    from fastmcp import FastMCP
+
+    from shift.gateway.app import _dotted_from_lock
+    from shift.world.servers import OPERATIONS, VENDOR_SERVERS
+
+    served = (*VENDOR_SERVERS, OPERATIONS)
+    names = _dotted_from_lock({name: FastMCP(name) for name in served})
+    assert all(names[server] for server in served), "the lock covers every server"
+    assert all(
+        dotted == f"{server}.{bare}"
+        for server, tools in names.items()
+        for bare, dotted in tools.items()
+    )
+
+
+def test_the_remote_door_presents_the_brokered_token_upstream(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Per connection, not once at startup. The tokens are minted when an
+    incident opens and the door is running before any of them, so a client
+    built with whatever was known at startup carries nothing and every
+    upstream refuses it — which reads in the log as the policy refusing."""
+    from shift.gateway import app
+
+    monkeypatch.setattr(app, "current_tokens", lambda: {"monitoring": "tok-for-monitoring"})
+    transport = app._factory("monitoring", "http://world:8002/mcp")().transport
+    assert transport.auth.token.get_secret_value() == "tok-for-monitoring"
+
+
+def test_no_brokered_token_means_no_credential_rather_than_a_stale_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The upstream then refuses for want of a token, which is the honest
+    failure. A remembered token would be one from a finished incident, carrying
+    whatever that case granted."""
+    from shift.gateway import app
+
+    monkeypatch.setattr(app, "current_tokens", lambda: {})
+    assert app._factory("monitoring", "http://world:8002/mcp")().transport.auth is None

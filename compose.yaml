@@ -1,17 +1,19 @@
-# Meridian Shift — the world and the operator, one image, one network.
+# Meridian Shift — the world, the gateway and the operator, on two networks.
 #
 #   docker compose up                     # the replay shell on :8501, no key needed
 #   docker compose run --rm operator python -m shift.duty.run --incident inc-1-overrun --arm baseline
 #
-# Two services now. A gateway, a second network and a telemetry collector join
-# them later, each with the commit that makes it real.
+# Three services now. A telemetry collector joins them later.
 #
-# This file does not isolate the operator from the servers yet. It can open a
-# socket to :8001-8004, and that is correct until the gateway exists to be the
-# only door. What it does claim is that nothing is reachable from the host, and
-# that the operator addresses the world by service name. Both are untestable in
-# one process and both fail quietly: a server bound to 127.0.0.1 serves the
-# whole suite and accepts nothing from another container.
+# **The point of this file is not packaging.** It is that `operator` has no
+# route to the servers at all: they sit on an internal network it is not on,
+# so the gateway is not the intended way in, it is the only one. Every refusal
+# the gateway makes is a decision; this is what makes those decisions matter.
+#
+# Two things here are untestable in one process and both fail quietly. A
+# server bound to 127.0.0.1 serves the whole suite and accepts nothing from
+# another container. And a `depends_on` naming a service a container has no
+# route to is a stack that comes up in the wrong order, or not at all.
 
 # A merge key does not deep-merge. `<<: *image` merges top-level keys only, so
 # a service declaring its own `environment:` replaces the anchor's wholesale
@@ -44,7 +46,10 @@ services:
       <<: *control
       SHIFT_WORLD_HOST: 0.0.0.0
     expose: ["8000", "8001", "8002", "8003", "8004"]
-    networks: [ops_net]
+    # `world_net` alone. This one line is the isolation claim: the operator is
+    # not on this network, so there is no socket it could open to :8002 even
+    # if every policy above it were removed.
+    networks: [world_net]
     volumes:
       - memory:/var/lib/shift/memory          # stores and per-incident snapshots
       - ./scenarios:/app/scenarios:ro         # the fiction, read-only
@@ -58,6 +63,35 @@ services:
       timeout: 3s
       retries: 20
       start_period: 5s
+
+  # ─ the gateway ─────────────────────────────────────────────────────────────
+  # Its own process, on both networks, and the only service on both. Decides
+  # which seat sees which tool and — where the name alone is not the whole
+  # permission — which arguments it may carry. Refuses a tool whose
+  # description no longer matches the committed catalogue.
+  gateway:
+    <<: *image
+    command: python -m shift.gateway
+    environment:
+      <<: *control
+      SHIFT_GATEWAY_HOST: 0.0.0.0
+      SHIFT_UPSTREAM_TICKETS: http://world:8001/mcp
+      SHIFT_UPSTREAM_MONITORING: http://world:8002/mcp
+      SHIFT_UPSTREAM_DEPLOYMENTS: http://world:8003/mcp
+      SHIFT_UPSTREAM_OPERATIONS: http://world:8004/mcp
+      SHIFT_AUDIT_PATH: /var/lib/shift/audit
+    expose: ["8080"]
+    networks: [world_net, ops_net]
+    volumes:
+      - audit:/var/lib/shift/audit
+    depends_on:
+      world: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "python", "-m", "shift.gateway.health"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+      start_period: 3s
 
   # ─ the operator ────────────────────────────────────────────────────────────
   # Agents, gates, contracts, evaluator, duty runner, UI. Holds no state and
@@ -74,10 +108,12 @@ services:
         required: false
     environment:
       <<: *control
-      # What sends the runner at the network instead of an in-process
-      # simulator. Set here and nowhere else, so the same command works in
-      # both topologies without a flag.
-      SHIFT_WORLD_URL: http://world
+      # Both through the gateway, on one port and two surfaces: `/mcp` is the
+      # door a model speaks through, and the control paths are the lifecycle
+      # the duty runner drives. The operator is on `ops_net` alone, so neither
+      # has a route to the world of its own.
+      SHIFT_CONTROL_URL: http://gateway:8080
+      SHIFT_GATEWAY_URL: http://gateway:8080/mcp
       SHIFT_RUNS_PATH: /app/runs
       STREAMLIT_SERVER_ADDRESS: 0.0.0.0
       STREAMLIT_SERVER_PORT: "8501"
@@ -88,15 +124,23 @@ services:
       - ./runs:/app/runs                      # persisted records; gitignored
       - ./scenarios:/app/scenarios:ro
     depends_on:
-      # The servers resolve their tool catalogues at connect time, so
-      # starting out of order fails looking like a scope error, not a race.
-      world: { condition: service_healthy }
+      # The gateway and not the world. On an internal network the operator
+      # cannot reach the world to wait for it, so the old line was a
+      # dependency on a service it has no route to — which still parses, and
+      # is why it is easy to leave behind.
+      gateway: { condition: service_healthy }
 
 networks:
+  # The servers are reachable only from here, and the operator is not on it.
+  # `internal: true` is what makes that a property of the network rather than
+  # of anyone's good behaviour.
+  world_net:
+    internal: true
   ops_net: {}
 
 volumes:
   memory: {}
+  audit: {}
 
 # ─ A note on credentials, because this file deliberately does not hold them ─
 #

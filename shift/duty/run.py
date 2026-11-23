@@ -55,6 +55,8 @@ MAX_REQUESTS = 20
 CONTROL_URL = "SHIFT_CONTROL_URL"
 DEFAULT_CONTROL = "http://127.0.0.1:8000"
 WORLD_URL = "SHIFT_WORLD_URL"
+GATEWAY_URL = "SHIFT_GATEWAY_URL"
+GATEWAY = "gateway"
 MCP_PATH = "/mcp"
 SHIFT_FILE = "shift.yaml"
 
@@ -168,21 +170,32 @@ def run_arm(
 
 
 def endpoints_for() -> dict[str, str]:
-    """One endpoint per MCP server, or nothing when the world is in here.
+    """Where the operator reaches the world, or nothing when it is in here.
 
     Empty is the in-process answer, not a failure: the servers are objects
-    rather than addresses and `local_toolsets` takes them directly. This is
-    the whole of what picks a path, and it reads the environment so that the
-    same command works in both topologies without a flag.
+    rather than addresses. This is the whole of what picks a path, and it
+    reads the environment so the same command works in both topologies
+    without a flag.
 
-    The port table comes from `shift.world.control`, so the mapping grows with
-    it the day `operations` joins on `:8004`.
+    **One entry when there is a gateway.** The gateway serves every tool under
+    its own namespace, so one endpoint reaches all four servers and the names
+    do the routing the ports used to. A map with four identical urls would
+    build four toolsets onto one door and offer the model everything four
+    times.
 
-    The server mounts a Starlette `Route`, so the
-    trailing form answers 307, and `httpx` does not follow redirects by
-    default.
+    `SHIFT_WORLD_URL` is the port table and is what the operator used before
+    the gateway existed. It is kept because the world still serves those
+    ports, and a direct reach is what `04-24x7/03c` closes off at the network
+    rather than in code.
+
+    `/mcp` and not `/mcp/`: the servers mount a Starlette `Route`, so the
+    trailing form answers 307 and `httpx` does not follow redirects.
     """
     from shift.world.control import MCP_PORTS
+
+    door = os.getenv(GATEWAY_URL, "").rstrip("/")
+    if door:
+        return {GATEWAY: door if door.endswith(MCP_PATH) else f"{door}{MCP_PATH}"}
 
     base = os.getenv(WORLD_URL, "").rstrip("/")
     if not base:

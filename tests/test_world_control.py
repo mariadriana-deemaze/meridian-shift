@@ -348,3 +348,34 @@ async def test_the_control_surface_refuses_a_caller_without_the_shared_secret(
             "/incident", json={"case": str(CASE)}, headers={"authorization": ""} | headers
         )
         assert response.status_code == 401, response.text
+
+
+@pytest.mark.anyio
+async def test_the_open_incidents_tokens_are_offered_for_brokering(
+    control: httpx.AsyncClient,
+) -> None:
+    """The gateway cannot hold these: they are minted when an incident opens
+    and it is started before any of them. So it asks, and what it is told has
+    to be the same credentials the servers were built to accept."""
+    opened = await open_case(control, CASE)
+    answer = await control.get("/tokens")
+    assert answer.status_code == 200, answer.text
+    assert answer.json() == {"incident_id": opened["incident_id"], "tokens": opened["tokens"]}
+
+
+@pytest.mark.anyio
+async def test_nothing_open_offers_no_tokens(control: httpx.AsyncClient) -> None:
+    """404 rather than an empty mapping. A caller handed `{}` would present no
+    token and read the upstream's refusal as the policy refusing it."""
+    assert (await control.get("/tokens")).status_code == 404
+
+
+@pytest.mark.anyio
+async def test_brokered_tokens_are_not_reachable_without_the_shared_secret(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The one route that hands out credentials, so it is the one most worth
+    checking is behind the same guard as the rest."""
+    monkeypatch.setenv(CONTROL_TOKEN, TOKEN)
+    async with http_client(build_control_app(world)) as bare:
+        assert (await bare.get("/tokens")).status_code == 401

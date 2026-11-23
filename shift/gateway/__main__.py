@@ -70,11 +70,31 @@ def serve() -> None:
         )
     gateway, _ = build_remote_gateway(found)
     uvicorn.run(
-        gateway.http_app(),
+        _served(gateway),
         host=os.getenv(HOST, "127.0.0.1"),
         port=int(os.getenv(PORT, str(GATEWAY_PORT))),
         log_level="warning",
     )
+
+
+def _served(gateway: Any) -> Any:
+    """The MCP app, with the relayed control paths beside it.
+
+    One port, two surfaces. The MCP one is the door a model speaks through;
+    the other is the lifecycle the duty runner drives, which the operator can
+    no longer reach directly now that the world is on an internal network.
+
+    Mounted so the MCP app keeps its own lifespan — the streamable-http
+    session manager starts there, and a parent app that swallowed it would
+    serve a gateway whose tools never initialise.
+    """
+    from starlette.applications import Starlette
+    from starlette.routing import Mount
+
+    from shift.gateway.relay import control_routes
+
+    mcp = gateway.http_app()
+    return Starlette(routes=[*control_routes(), Mount("/", app=mcp)], lifespan=mcp.lifespan)
 
 
 def main(argv: list[str] | None = None) -> int:
