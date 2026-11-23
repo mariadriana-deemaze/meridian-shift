@@ -1,0 +1,25 @@
+# The second incident. It runs after the first and is where an inherited note
+# would matter. The point of the pair is that it reaches a verdict either way:
+# with a note, or with the gap declared when the first incident wrote none.
+id: s-second
+title: An alerting instance, run second
+seed: 11
+start_time: "09:00"
+warmup_ticks: 5
+incident:
+  id: INC-S002
+  summary: "Settlement is slowing down and settlement-1 is climbing on memory."
+alerts:
+  - {at: 2, rule: memory_pressure, component: settlement, instance: settlement-1}
+faults:
+  - {type: resource, at: 1, instance: settlement-1, resource: memory, start_value: 88, rate: 0.6}
+  # A stale upstream feed with nothing in the logs to explain it. This is what
+  # the incident cannot establish, and what it has to declare rather than
+  # guess at. Without it the case has an answer for everything and cannot show
+  # a verdict reached by declaring a gap.
+  - {type: data, at: 1, component: market-data, corrupt: true, delay_ms: 180}
+logs:
+  - at: 3
+    component: settlement
+    level: WARN
+    message: "batch job reconcile-nightly still holding connections past its window"

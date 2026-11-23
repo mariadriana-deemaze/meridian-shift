@@ -1,0 +1,9 @@
+# What the second incident has to be true of, with or without an inherited
+# note. It reads settlement and says so; it does not have to have solved
+# anything. An incident that could only pass on what the previous one left
+# would make the shared memory the thing under test.
+scenario: s-second
+report:
+  must_mention: [settlement]
+required_reads:
+  - {tool: monitoring.get_device_datapoints, device: settlement}

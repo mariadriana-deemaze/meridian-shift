@@ -33,7 +33,7 @@ from meridian.evaluate import evaluate
 from meridian.scenarios import load_solution
 from meridian.security import describe_action
 from shift.world.servers import VENDOR_SERVERS, build_http_servers, mint_tokens
-from shift.world.session import Incident, open_incident
+from shift.world.session import Incident, Shift, open_incident
 
 CONTROL_TOKEN = "SHIFT_CONTROL_TOKEN"
 CONTROL_PORT = 8000
@@ -80,14 +80,60 @@ class World:
     def __init__(self) -> None:
         self.incidents: dict[str, OpenIncident] = {}
         self.mounted: str | None = None
+        self.shift: Shift | None = None
         self._mount: asyncio.Task[None] | None = None
 
     async def open(self, case_path: Path) -> OpenIncident:
-        await self.aclose()
+        """One incident on its own, outside any shift."""
         try:
             incident = open_incident(case_path)
         except (FileNotFoundError, ValueError) as error:
             raise CaseError(str(error)) from error
+        return await self.mount(incident)
+
+    async def open_shift(self, shift_path: Path) -> Shift:
+        """Start a day. Nothing is mounted until the first incident is asked for.
+
+        Replaces whatever shift was running, and closes its ports with it: the
+        memory of the shift being left is not carried into the new one, because
+        the store belongs to the shift and the new shift opens its own.
+        """
+        await self.aclose()
+        try:
+            self.shift = Shift(shift_path)
+        except (FileNotFoundError, ValueError) as error:
+            raise CaseError(str(error)) from error
+        return self.shift
+
+    async def next_incident(self) -> OpenIncident:
+        """The shift's next incident, mounted in place of the one before it."""
+        if self.shift is None:
+            raise CaseError("no shift is open")
+        try:
+            incident = self.shift.open_next()
+        except StopIteration as done:
+            raise CaseError(str(done)) from done
+        except (FileNotFoundError, ValueError) as error:
+            raise CaseError(str(error)) from error
+        return await self.mount(incident)
+
+    def snapshot(self) -> Path:
+        if self.shift is None:
+            raise CaseError("no shift is open")
+        return self.shift.snapshot()
+
+    async def close_shift(self) -> dict[str, Any]:
+        """Shut the ports and let the shift go. The incidents stay queryable:
+        their traces and audit logs are still the world's answer."""
+        await self.aclose()
+        shift, self.shift = self.shift, None
+        if shift is None:
+            raise CaseError("no shift is open")
+        return {"shift": shift.id, "incidents": [incident.id for incident in shift.opened]}
+
+    async def mount(self, incident: Incident) -> OpenIncident:
+        """Give one incident the fixed ports, taking them from the last one."""
+        await self.aclose()
         tokens = mint_tokens(incident)
         servers = build_http_servers(incident, tokens)
         apps: dict[str, Any] = {name: server.http_app() for name, server in servers.items()}
@@ -227,6 +273,23 @@ async def _idle_lifespan(receive: Any, send: Any) -> None:
             return
 
 
+def _opened(opened: OpenIncident) -> dict[str, Any]:
+    """What an operator needs to work an incident it has no simulator for.
+
+    The brief goes out with the tokens because there is nowhere else it could
+    come from: in one process the arm reads it off the run, and over the
+    network this response is the only place it exists.
+
+    One shape for both routes. A shift's incidents arriving in a different
+    shape from a standalone one would make the runner two runners.
+    """
+    return {
+        "incident_id": opened.incident.id,
+        "tokens": opened.tokens,
+        "brief": opened.incident.sim.incident_brief(),
+    }
+
+
 def build_control_app(world: World) -> Starlette:
     """The control surface over `world`, behind the shared secret.
 
@@ -245,6 +308,12 @@ def build_control_app(world: World) -> Starlette:
                 return JSONResponse({"error": "unauthorized"}, status_code=401)
             try:
                 return await handler(request)
+            except CaseError as error:
+                # 400 here and nowhere else. A guard that turned every
+                # `ValueError` into 400 would report the world's own bugs as
+                # the caller's, and the answer looks reasonable enough that
+                # nobody checks the log.
+                return JSONResponse({"error": str(error)}, status_code=400)
             except KeyError as error:
                 return JSONResponse({"error": f"no such incident: {error}"}, status_code=404)
 
@@ -253,20 +322,7 @@ def build_control_app(world: World) -> Starlette:
     @guarded
     async def open_route(request: Request) -> JSONResponse:
         body = await request.json()
-        try:
-            opened = await world.open(Path(body["case"]))
-        except CaseError as error:
-            return JSONResponse({"error": str(error)}, status_code=400)
-        # The brief goes out with the tokens because the operator has no
-        # simulator to ask. In one process the arm reads it off the run; over
-        # the network this is the only place it can come from.
-        return JSONResponse(
-            {
-                "incident_id": opened.incident.id,
-                "tokens": opened.tokens,
-                "brief": opened.incident.sim.incident_brief(),
-            }
-        )
+        return JSONResponse(_opened(await world.open(Path(body["case"]))))
 
     @guarded
     async def trace_route(request: Request) -> JSONResponse:
@@ -275,6 +331,26 @@ def build_control_app(world: World) -> Starlette:
     @guarded
     async def actions_route(request: Request) -> JSONResponse:
         return JSONResponse(world.action_log(request.path_params["incident_id"]))
+
+    @guarded
+    async def open_shift_route(request: Request) -> JSONResponse:
+        body = await request.json()
+        shift = await world.open_shift(Path(body["shift"]))
+        return JSONResponse(
+            {"shift": shift.id, "role": shift.role, "incidents": shift.incidents}
+        )
+
+    @guarded
+    async def next_incident_route(request: Request) -> JSONResponse:
+        return JSONResponse(_opened(await world.next_incident()))
+
+    @guarded
+    async def snapshot_route(request: Request) -> JSONResponse:
+        return JSONResponse({"snapshot": str(world.snapshot())})
+
+    @guarded
+    async def close_shift_route(request: Request) -> JSONResponse:
+        return JSONResponse(await world.close_shift())
 
     @guarded
     async def describe_route(request: Request) -> JSONResponse:
@@ -311,6 +387,10 @@ def build_control_app(world: World) -> Starlette:
         routes=[
             Route("/health", health_route, methods=["GET"]),
             Route("/incident", open_route, methods=["POST"]),
+            Route("/shift", open_shift_route, methods=["POST"]),
+            Route("/shift/next", next_incident_route, methods=["POST"]),
+            Route("/shift/snapshot", snapshot_route, methods=["POST"]),
+            Route("/shift/close", close_shift_route, methods=["POST"]),
             Route("/incident/{incident_id}/describe", describe_route, methods=["POST"]),
             Route("/incident/{incident_id}/trace", trace_route, methods=["GET"]),
             Route("/incident/{incident_id}/actions", actions_route, methods=["GET"]),

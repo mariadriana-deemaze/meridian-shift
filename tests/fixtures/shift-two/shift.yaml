@@ -1,0 +1,14 @@
+# A test fixture: two incidents in order, enough to prove a memory crosses one
+# and a snapshot replays the other. `scenarios/day-one` is the real shift and
+# is run end to end once its incidents exist.
+#
+# Cases resolve under `cases/`, checks under `checks/`, siblings for the same
+# reason they are everywhere else: the simulator looks for checks at
+# `parent.parent / "checks"`.
+id: shift-two
+title: Two incidents, for the session tests only
+actor:
+  role: on-call
+incidents:
+  - s-first
+  - s-second

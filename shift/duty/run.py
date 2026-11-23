@@ -144,10 +144,23 @@ def run_arm(
     name: str | None = None,
     max_requests: int = MAX_REQUESTS,
     role: str = ROLE,
+    memory_path: str | Path | None = None,
 ) -> DutyRun:
-    """One arm over one case in this process. `model` is whatever drives it."""
+    """One arm over one case in this process. `model` is whatever drives it.
+
+    `memory_path` is how an incident joins a shift: point every incident of a
+    day at one store and the notes cross, which is the whole of what a shift
+    shares. Left unset the run gets a store of its own and inherits nothing.
+    """
     module = import_module(ARMS[arm])
-    run = run_incident(module, Path(case), model=model, max_requests=max_requests, role=role)
+    run = run_incident(
+        module,
+        Path(case),
+        model=model,
+        max_requests=max_requests,
+        role=role,
+        memory_path=memory_path,
+    )
     return DutyRun(run, arm=arm, model=name or _model_name(model))
 
 

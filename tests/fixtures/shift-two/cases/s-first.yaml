@@ -1,0 +1,32 @@
+# The first incident of the fixture shift. Nothing to find in it: no alert, no
+# logs naming a cause. The session tests mostly open it rather than work it,
+# since what they need from it is a position in the order and an empty memory
+# behind the second one.
+id: s-first
+title: An incident with nothing to find
+seed: 7
+start_time: "08:00"
+warmup_ticks: 5
+incident:
+  id: INC-S001
+  summary: "Something is slow on market-data and nobody has said what."
+faults:
+  - {type: resource, at: 2, instance: market-data-1, resource: cpu, start_value: 70, rate: 0.2}
+
+# What the shift already knew when this incident opened. No tool writes a note
+# — there is only recall and correct — so a seed is the only way one exists,
+# and this is what the second incident is given to inherit.
+#
+# `memory_id` is explicit so re-opening this case is idempotent: the store
+# inserts or ignores on the id, and without one a replay writes the note again
+# under a fresh number.
+memory_seed:
+  - memory_id: MEM-S001
+    kind: observation
+    subject: order-gateway
+    content: "the gateway was redeployed on Friday and nobody wrote down why"
+    source_type: agent
+    source_ref: "step:4"
+    author: rita.alves
+    team: trading-ops
+    created_at: "2026-10-30 22:10"

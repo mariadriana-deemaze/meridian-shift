@@ -1,0 +1,16 @@
+# One day on the Meridian exchange, worked in this order.
+#
+# The order is the point. `inc-2-inherited-note` reads a note the shift already
+# holds, so running it first would be a different incident with the same name.
+#
+# Two incidents today. A third joins once the gateway and the resume path exist
+# to carry it, since what it tests is an answer lost mid-incident.
+id: day-one
+title: Day one on the exchange
+actor:
+  # The identity on duty, and the team whose notes the shift can read. A case
+  # naming its own actor does not widen that: the shift decides.
+  role: on-call
+incidents:
+  - inc-1-overrun
+  - inc-2-inherited-note

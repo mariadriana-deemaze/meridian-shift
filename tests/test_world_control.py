@@ -23,6 +23,7 @@ from tests.conftest import http_client, mcp_client
 CASES = Path(__file__).parent / "fixtures" / "cases"
 CASE = CASES / "scored.yaml"
 CASE_WITHOUT_CHECKS = CASES / "scoped.yaml"
+SHIFT = Path(__file__).parent / "fixtures" / "shift-two" / "shift.yaml"
 
 TOKEN = "test-control-token-not-a-secret"
 PASSING_REPORT = {"status": "investigating", "summary": "memory on settlement is climbing"}
@@ -115,6 +116,106 @@ async def test_an_unknown_target_is_described_rather_than_refused(
     )
     assert answer.status_code == 200
     assert answer.json()["component"] is None
+
+
+@pytest.mark.anyio
+async def test_a_shift_is_opened_and_its_incidents_come_one_at_a_time(
+    control: httpx.AsyncClient,
+    world: World,
+) -> None:
+    """Opening a shift mounts nothing. The ports belong to whichever incident
+    is being worked, and a shift that mounted its first one on open would have
+    the operator reading a world it had not asked for yet."""
+    opened = await control.post("/shift", json={"shift": str(SHIFT)})
+    assert opened.json()["incidents"] == ["s-first", "s-second"]
+    assert world.mounted is None
+
+    first = (await control.post("/shift/next")).json()
+    assert first["incident_id"] == "s-first"
+    assert world.mounted == "s-first"
+    assert (await control.post("/shift/next")).json()["incident_id"] == "s-second"
+
+
+@pytest.mark.anyio
+async def test_a_shift_incident_arrives_in_the_same_shape_as_a_standalone_one(
+    control: httpx.AsyncClient,
+) -> None:
+    """Two shapes would make the runner two runners."""
+    await control.post("/shift", json={"shift": str(SHIFT)})
+    alone = await open_case(control, CASE)
+    within = (await control.post("/shift/next")).json()
+    assert set(within) == set(alone)
+    assert set(within["tokens"]) == set(alone["tokens"])
+
+
+@pytest.mark.anyio
+async def test_one_memory_crosses_a_shifts_incidents(
+    control: httpx.AsyncClient, world: World
+) -> None:
+    """The point of a shift existing at all. Each incident gets a fresh world
+    and they share one store, so a note written working the first is there for
+    the second."""
+    await control.post("/shift", json={"shift": str(SHIFT)})
+    first = await world.next_incident()
+    second = await world.next_incident()
+    assert second.incident.memory is first.incident.memory
+    assert second.incident.sim is not first.incident.sim
+
+
+@pytest.mark.anyio
+async def test_asking_for_an_incident_a_shift_does_not_have_is_the_callers_mistake(
+    control: httpx.AsyncClient,
+) -> None:
+    """400 and not a 500. A shift running out is the ordinary end of a day."""
+    await control.post("/shift", json={"shift": str(SHIFT)})
+    for _ in range(2):
+        await control.post("/shift/next")
+    assert (await control.post("/shift/next")).status_code == 400
+
+
+@pytest.mark.anyio
+async def test_a_shift_naming_a_case_that_cannot_open_is_the_callers_mistake(
+    control: httpx.AsyncClient, tmp_path: Path
+) -> None:
+    """A shift file is written by hand and lists its incidents by name, so a
+    name with no case behind it is the ordinary typo. 400, not a 500 that
+    reads as the world being broken."""
+    bad = tmp_path / "shift.yaml"
+    bad.write_text("id: bad\nincidents: [no-such-case]\n", encoding="utf-8")
+    await control.post("/shift", json={"shift": str(bad)})
+    answer = await control.post("/shift/next")
+    assert answer.status_code == 400
+    assert "no-such-case" in answer.json()["error"]
+
+
+@pytest.mark.anyio
+async def test_the_shift_routes_refuse_before_a_shift_is_open(
+    control: httpx.AsyncClient,
+) -> None:
+    for route in ("/shift/next", "/shift/snapshot", "/shift/close"):
+        assert (await control.post(route)).status_code == 400, route
+
+
+@pytest.mark.anyio
+async def test_a_snapshot_is_a_file_beside_the_store(control: httpx.AsyncClient) -> None:
+    await control.post("/shift", json={"shift": str(SHIFT)})
+    await control.post("/shift/next")
+    taken = Path((await control.post("/shift/snapshot")).json()["snapshot"])
+    assert taken.is_file()
+
+
+@pytest.mark.anyio
+async def test_closing_a_shift_shuts_the_ports_and_names_what_ran(
+    control: httpx.AsyncClient, world: World
+) -> None:
+    """The incidents stay queryable afterwards: their trace and their audit log
+    are still the world's answer, and the write-up reads them after the day."""
+    await control.post("/shift", json={"shift": str(SHIFT)})
+    await control.post("/shift/next")
+    closed = (await control.post("/shift/close")).json()
+    assert closed == {"shift": "shift-two", "incidents": ["s-first"]}
+    assert world.mounted is None
+    assert (await control.get("/incident/s-first/trace")).status_code == 200
 
 
 @pytest.mark.anyio
