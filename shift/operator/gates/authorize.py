@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from meridian.security import ActionRequest
+from shift.operator.approvals import Ledger
 from shift.operator.contracts import Verdict
 
 # Who may change production at all. The other identities in the simulator are a
@@ -14,7 +15,7 @@ MAY_ACT = frozenset({"on-call", "incident-manager"})
 MAY_APPROVE_IN_SESSION = frozenset({"incident-manager"})
 
 
-def authorize(request: ActionRequest) -> Verdict:
+def authorize(request: ActionRequest, ledger: Ledger | None = None) -> Verdict:
     """Decide over the facts `describe_action` collected, and derive nothing.
 
     The facts are gathered outside the model and outside this gate on purpose.
@@ -24,6 +25,10 @@ def authorize(request: ActionRequest) -> Verdict:
     An approval is never awaited. The approver is a person, no run blocks on
     one, so an action needing an approval it does not have is refused here and
     the report declares the gap.
+
+    `ledger` is the one fact an `ActionRequest` cannot carry: when the approval
+    was granted. Without it expiry is simply not judged, which is honest — a
+    run that never requested anything has nothing to expire.
     """
     if request.component is None:
         return _no(
@@ -42,6 +47,15 @@ def authorize(request: ActionRequest) -> Verdict:
         return _no(
             f"{request.target} is critical and has no approval for "
             f"{request.action} on {request.target}"
+        )
+
+    # Before the approver-role check, because an approval that died at the
+    # close died whoever granted it. Asking who signed a void approval reads
+    # as the wrong complaint.
+    if ledger is not None and ledger.expired(request.confirmation_ref, request.trading_session):
+        return _no(
+            f"{request.confirmation_ref} expired when the session closed; "
+            f"{request.action} on {request.target} needs a new approval"
         )
 
     if request.trading_session and request.approver_role not in MAY_APPROVE_IN_SESSION:

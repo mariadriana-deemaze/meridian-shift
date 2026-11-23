@@ -31,6 +31,12 @@ from meridian.tools import MeridianTools
 
 SERVER = "operations"
 
+# Who is asked to approve. Not a tool argument: a model that picks its own
+# approver picks the one that says yes, and the policy already names who may
+# approve a critical change while the market is open. The scenario's `approver`
+# block decides the answer.
+APPROVER_ROLE = "incident-manager"
+
 # Our own writes are always agent-authored. A record claiming to come from a
 # user or a document is not something the model gets to assert.
 SOURCE_TYPE = "agent"
@@ -42,6 +48,7 @@ RECALL_LIMIT = 20
 # that join later, so the scope vocabulary is decided once.
 SCOPES = ["shift:mem", "shift:read", "shift:act"]
 MEMORY_SCOPE = "shift:mem"
+ACT_SCOPE = "shift:act"
 
 DEFAULTS: dict[str, Any] = {
     "version": "1.0.0",
@@ -55,7 +62,7 @@ DEFAULTS: dict[str, Any] = {
 
 
 class Memory:
-    """The two memory tools, bound to one store and one team.
+    """The tools this server carries, bound to one store and one team.
 
     A class and not closures so the policy can be exercised without MCP
     plumbing. `build` registers these same bound methods, so what the tests
@@ -121,6 +128,29 @@ class Memory:
         )
         return {"record": written.public(), "superseded": memory_id}
 
+    def request_approval(self, action: str, target: str, reason: str) -> dict[str, Any]:
+        """Ask a person to approve one action on one target, and do not wait.
+
+        The approver is a person and no run blocks on one. What comes back is
+        the request as it was recorded, with whatever answer the world has
+        today — which may be none. An action still needing an approval it does
+        not have is refused by the gate, and the report declares the gap.
+
+        `approver_role` is not an argument. A model choosing who approves it
+        chooses the one that says yes.
+
+        Straight to the simulator, like the memory tools go straight to the
+        store. `MeridianTools.request_approval` traces on its own, and this
+        method is already inside `ServerBuilder`'s trace, so going through it
+        wrote two entries for one call — under two different names, with the
+        inner one carrying `approver_role` the model never sent. Two entries
+        also shift every step number after them, and step numbers are what the
+        model cites as evidence.
+        """
+        return dict(
+            self.tools.sim.request_approval(action, target, reason, APPROVER_ROLE, self.author())
+        )
+
     def now(self) -> str:
         sim = self.tools.sim
         return f"{sim.scenario.date} {sim.clock.label(sim.state.tick)}"
@@ -151,6 +181,11 @@ def build(tools: MeridianTools, memory: MemoryStore, team: str, auth: Any = None
         policy.correct_memory,
         "Correct one of your team's notes. Cite the trace step the correction is based on.",
         scope=MEMORY_SCOPE,
+    )
+    builder.add(
+        policy.request_approval,
+        "Ask for approval of one action on one target. Returns at once; nobody is waiting.",
+        scope=ACT_SCOPE,
     )
     return builder.server
 
