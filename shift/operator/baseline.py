@@ -16,9 +16,9 @@ from pydantic_ai.mcp import MCPToolset
 from pydantic_ai.toolsets import AbstractToolset, FunctionToolset
 
 from meridian.agent_runtime import IncidentDeps
-from meridian.security import describe_action
 from shift.operator.client import TraceMirror, local_toolsets, toolsets_for
 from shift.operator.contracts import IncidentReport, Verdict
+from shift.operator.facts import describe
 from shift.operator.gates import authorize, justified
 from shift.world.servers import build_local_servers
 
@@ -179,11 +179,11 @@ async def _gated(
 ) -> dict[str, Any]:
     """Controls 1 and 2, then the vendor call. A refusal never reaches the world.
 
-    `describe_action` is asked for the facts once and both gates read the same
-    answer, so the component `justified` compares against is the component
-    `authorize` judged.
+    The facts are asked for once and both gates read the same answer, so the
+    component `justified` compares against is the one `authorize` judged.
+    Where they come from is `facts.describe`'s business.
     """
-    request = describe_action(ctx.deps, action, target)
+    request = describe(ctx.deps, action, target)
     for verdict in (
         justified(action, target, evidence, mirror, request.component),
         authorize(request),

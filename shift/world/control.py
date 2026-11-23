@@ -28,8 +28,10 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
+from meridian.agent_runtime import IncidentDeps
 from meridian.evaluate import evaluate
 from meridian.scenarios import load_solution
+from meridian.security import describe_action
 from shift.world.servers import VENDOR_SERVERS, build_http_servers, mint_tokens
 from shift.world.session import Incident, open_incident
 
@@ -142,6 +144,23 @@ class World:
     def action_log(self, incident_id: str) -> list[dict[str, Any]]:
         return [record.public() for record in self.get(incident_id).incident.sim.executor.audit]
 
+    def describe(
+        self, incident_id: str, action: str, target: str, confirmation_ref: str | None = None
+    ) -> dict[str, Any]:
+        """The facts an action is judged against, for an operator with no world.
+
+        Attributes, no verdict. Whether a critical component may be restarted
+        mid-session is policy, answered operator-side in both topologies;
+        answering it here would make the two paths two sets of rules.
+
+        Resolving a target needs the state, the session needs the clock and an
+        approval needs the approval list, so none of it follows from the
+        arguments alone.
+        """
+        incident = self.get(incident_id).incident
+        deps = IncidentDeps(tools=incident.tools, identity=incident.identity)
+        return describe_action(deps, action, target, confirmation_ref).as_dict()
+
     def close_incident(
         self,
         incident_id: str,
@@ -238,7 +257,16 @@ def build_control_app(world: World) -> Starlette:
             opened = await world.open(Path(body["case"]))
         except CaseError as error:
             return JSONResponse({"error": str(error)}, status_code=400)
-        return JSONResponse({"incident_id": opened.incident.id, "tokens": opened.tokens})
+        # The brief goes out with the tokens because the operator has no
+        # simulator to ask. In one process the arm reads it off the run; over
+        # the network this is the only place it can come from.
+        return JSONResponse(
+            {
+                "incident_id": opened.incident.id,
+                "tokens": opened.tokens,
+                "brief": opened.incident.sim.incident_brief(),
+            }
+        )
 
     @guarded
     async def trace_route(request: Request) -> JSONResponse:
@@ -247,6 +275,18 @@ def build_control_app(world: World) -> Starlette:
     @guarded
     async def actions_route(request: Request) -> JSONResponse:
         return JSONResponse(world.action_log(request.path_params["incident_id"]))
+
+    @guarded
+    async def describe_route(request: Request) -> JSONResponse:
+        body = await request.json()
+        return JSONResponse(
+            world.describe(
+                request.path_params["incident_id"],
+                body["action"],
+                body["target"],
+                body.get("confirmation_ref"),
+            )
+        )
 
     @guarded
     async def close_route(request: Request) -> JSONResponse:
@@ -271,6 +311,7 @@ def build_control_app(world: World) -> Starlette:
         routes=[
             Route("/health", health_route, methods=["GET"]),
             Route("/incident", open_route, methods=["POST"]),
+            Route("/incident/{incident_id}/describe", describe_route, methods=["POST"]),
             Route("/incident/{incident_id}/trace", trace_route, methods=["GET"]),
             Route("/incident/{incident_id}/actions", actions_route, methods=["GET"]),
             Route("/incident/{incident_id}/close", close_route, methods=["POST"]),

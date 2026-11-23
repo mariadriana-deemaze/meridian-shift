@@ -33,6 +33,14 @@ CHECK_COUNT = 6
 ARGV = ["--incident", "inc-1-overrun", "--arm", "baseline"]
 
 
+@pytest.fixture(autouse=True)
+def in_one_process(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`SHIFT_WORLD_URL` sends the runner at a network, and every test here
+    means the in-process path. Cleared for all of them, because a developer
+    with it exported would watch the determinism test open a socket."""
+    monkeypatch.delenv(duty_run.WORLD_URL, raising=False)
+
+
 @pytest.fixture
 def without_a_local_dotenv(monkeypatch: pytest.MonkeyPatch) -> None:
     """`require_api_key` reads an untracked `.env`, so unstubbed the key tests
@@ -147,6 +155,36 @@ def test_the_live_refusal_happens_before_anything_is_opened(
     with pytest.raises(SystemExit):
         main([*ARGV, "--live", "--out", str(tmp_path)])
     assert list(tmp_path.iterdir()) == []
+
+
+def test_with_no_world_url_the_runner_stays_in_this_process() -> None:
+    """Empty is the in-process answer, not a failure: the servers are objects
+    and there is no address to give."""
+    assert duty_run.endpoints_for() == {}
+
+
+def test_a_world_url_expands_to_one_endpoint_per_server(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The port table, pinned in the one place that has to agree with
+    `compose.yaml`'s `expose` list. That coupling is what a test is for,
+    unlike the YAML keys around it, which only restate themselves.
+
+    No trailing slash on `/mcp`: the server mounts a Starlette `Route`, so the
+    trailing form answers 307 and `httpx` does not follow redirects.
+    """
+    monkeypatch.setenv(duty_run.WORLD_URL, "http://world")
+    assert duty_run.endpoints_for() == {
+        "tickets": "http://world:8001/mcp",
+        "monitoring": "http://world:8002/mcp",
+        "deployments": "http://world:8003/mcp",
+    }
+
+
+def test_a_trailing_slash_on_the_world_url_does_not_double(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`http://world/:8001/mcp` resolves to nothing and reads like a DNS fault."""
+    monkeypatch.setenv(duty_run.WORLD_URL, "http://world/")
+    assert duty_run.endpoints_for()["tickets"] == "http://world:8001/mcp"
 
 
 def test_an_unknown_incident_is_refused_by_name(tmp_path: Path) -> None:

@@ -1,13 +1,18 @@
 """Run one incident on one arm, and persist what it left behind.
 
-Two paths that share the harness contract and nothing else. Offline the
-simulator is in this process and `run_incident` owns it. Live the world is
-another container, the operator holds no simulator at all, and the trace, the
-action log and the evaluation all come back over the control surface.
+Two paths that share the harness contract and nothing else. In one process the
+simulator is here and `run_incident` owns it. Remote, the world is another
+container, the operator holds no simulator, and the trace, the action log and
+the evaluation all come back over the control surface.
 
-That asymmetry is why only the offline path produces a `DutyRun`: a `DutyRun`
-wraps the simulator's own run object, and live there is nothing to wrap. Both
-paths end in an `IncidentRecord`, which is the thing anything downstream reads.
+That asymmetry is why only the in-process path produces a `DutyRun`: it wraps
+the simulator's own run object, and remote there is nothing to wrap. Both end
+in an `IncidentRecord`, which is what anything downstream reads.
+
+Which path, and what drives it, are separate questions. `SHIFT_WORLD_URL`
+answers the first and `--live` the second. A scripted arm against a
+containerised world proves the network for nothing, and that is the
+combination `docker compose run` takes.
 """
 
 from __future__ import annotations
@@ -48,6 +53,8 @@ ROLE = "on-call"
 MAX_REQUESTS = 20
 CONTROL_URL = "SHIFT_CONTROL_URL"
 DEFAULT_CONTROL = "http://127.0.0.1:8000"
+WORLD_URL = "SHIFT_WORLD_URL"
+MCP_PATH = "/mcp"
 
 
 @dataclass
@@ -144,6 +151,29 @@ def run_arm(
     return DutyRun(run, arm=arm, model=name or _model_name(model))
 
 
+def endpoints_for() -> dict[str, str]:
+    """One endpoint per MCP server, or nothing when the world is in here.
+
+    Empty is the in-process answer, not a failure: the servers are objects
+    rather than addresses and `local_toolsets` takes them directly. This is
+    the whole of what picks a path, and it reads the environment so that the
+    same command works in both topologies without a flag.
+
+    The port table comes from `shift.world.control`, so the mapping grows with
+    it the day `operations` joins on `:8004`.
+
+    The server mounts a Starlette `Route`, so the
+    trailing form answers 307, and `httpx` does not follow redirects by
+    default.
+    """
+    from shift.world.control import MCP_PORTS
+
+    base = os.getenv(WORLD_URL, "").rstrip("/")
+    if not base:
+        return {}
+    return {name: f"{base}:{port}{MCP_PATH}" for name, port in MCP_PORTS.items()}
+
+
 def refusals_in(messages: Sequence[Any]) -> list[dict[str, Any]]:
     """The actions a control stopped, from what the model was handed back.
 
@@ -186,30 +216,42 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not case.is_file():
         raise SystemExit(f"No case named {arguments.incident!r} in {CASES}")
 
+    # `--live` says what drives the arm. The environment says where the world
+    # is. A scripted arm against a containerised world proves the network
+    # without a key and without spending anything.
     if arguments.live:
-        model = default_model()
+        model: Any = default_model()
         # Before anything is opened. A run refused after the world is up has
         # already cost a container and a wrong impression of what works.
         require_api_key(model)
-        record = run_live(case, arm=arguments.arm, model=model)
     else:
         from shift.duty.scripted.models import CAREFUL
 
-        record = run_arm(case, model=CAREFUL, arm=arguments.arm).record()
+        model = CAREFUL
+
+    endpoints = endpoints_for()
+    if endpoints:
+        record = run_remote(case, arm=arguments.arm, model=model, endpoints=endpoints)
+    else:
+        record = run_arm(case, model=model, arm=arguments.arm).record()
 
     written = _write(record, arguments.out)
     print(f"{record.incident_id} {record.arm}: {_verdict(record)} -> {written}")
     return 0
 
 
-def run_live(case: Path, *, arm: Arm, model: str) -> IncidentRecord:
-    """The paid path: the world is somewhere else and owns everything.
+def run_remote(case: Path, *, arm: Arm, model: Any, endpoints: dict[str, str]) -> IncidentRecord:
+    """The world is somewhere else and owns everything.
 
-    Never exercised by the suite, because a test that reached it would need a
-    container and a key, and the suite is allowed neither. What the suite does
-    cover is the refusal above it.
+    Remote rather than paid: a scripted model over these same endpoints is how
+    the two-container path gets exercised for nothing.
+
+    The suite never reaches this, since a test that did would need a container.
+    What it covers is the endpoint mapping handed in and the key refusal above.
     """
     import httpx2
+
+    from shift.operator.facts import described_by
 
     base = os.getenv(CONTROL_URL, DEFAULT_CONTROL).rstrip("/")
     token = os.environ.get("SHIFT_CONTROL_TOKEN", "")
@@ -221,7 +263,19 @@ def run_live(case: Path, *, arm: Arm, model: str) -> IncidentRecord:
         body = opened.json()
         incident_id, tokens = body["incident_id"], body["tokens"]
 
-        result, usage = _drive(arm, model, base, tokens)
+        # The gates run operator-side in both topologies, same code. Only
+        # the facts come from elsewhere, there being no simulator on this side
+        # to read them off.
+        def ask_the_world(action: str, target: str, ref: str | None) -> dict[str, Any]:
+            answer = control.post(
+                f"/incident/{incident_id}/describe",
+                json={"action": action, "target": target, "confirmation_ref": ref},
+            )
+            answer.raise_for_status()
+            return dict(answer.json())
+
+        with described_by(ask_the_world):
+            result, usage = _drive(arm, model, endpoints, tokens, body["brief"])
         closed = control.post(
             f"/incident/{incident_id}/close",
             json={
@@ -244,30 +298,36 @@ def run_live(case: Path, *, arm: Arm, model: str) -> IncidentRecord:
         trace=trace,
         checks=[_check(check) for check in evaluation.get("checks", [])],
         usage=usage,
-        models={arm: model},
+        # `_model_name` because the arm may be scripted here, and a record
+        # is serialised strictly: a `FunctionModel` would raise rather than be
+        # stringified into something that reads like a model id.
+        models={arm: _model_name(model)},
         effects=actions,
         refusals=refusals_in(list(result.all_messages())),
         passed=evaluation.get("passed"),
     )
 
 
-def _drive(arm: Arm, model: str, base: str, tokens: dict[str, str]) -> tuple[Any, dict[str, Any]]:
+def _drive(
+    arm: Arm,
+    model: Any,
+    endpoints: dict[str, str],
+    tokens: dict[str, str],
+    brief: dict[str, Any],
+) -> tuple[Any, dict[str, Any]]:
     """Build the arm operator-side and run it against the world's endpoints."""
     from meridian.agent_runtime import IncidentDeps, identity_for
     from shift.operator.client import TraceMirror
-    from shift.world.control import MCP_PORTS
 
     module = import_module(ARMS[arm])
-    host = base.rsplit(":", 1)[0]
-    endpoints = {name: f"{host}:{port}/mcp/" for name, port in MCP_PORTS.items()}
-    # The operator holds no simulator, so `deps.tools` is not reachable. The
-    # arm's toolsets take the endpoints instead, which is the whole difference
-    # between the two paths.
+    # The operator holds no simulator, so neither `deps.tools` nor the brief
+    # is reachable. The toolsets take endpoints and the brief comes back from
+    # the control surface, which is the whole difference between the paths.
     deps = IncidentDeps(tools=None, identity=identity_for(ROLE))  # type: ignore[arg-type]
     mirror = TraceMirror()
     agent = module.build_agent(model)
     result = agent.run_sync(
-        module.build_prompt({}, deps),
+        module.build_prompt(brief, deps),
         deps=deps,
         toolsets=module.build_toolsets(deps, endpoints, tokens, mirror),
     )
@@ -275,7 +335,7 @@ def _drive(arm: Arm, model: str, base: str, tokens: dict[str, str]) -> tuple[Any
     return result, {
         "requests": len(responses),
         "input_tokens": sum(message.usage.input_tokens for message in responses),
-        "cost_usd": None,
+        "cost_usd": 0.0 if _model_name(model) == SCRIPTED else None,
     }
 
 

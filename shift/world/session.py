@@ -1,14 +1,14 @@
 """Opening one incident from a case file.
 
 World-side, so touching the simulator is what this module is for. One process,
-no HTTP and no MCP: those arrive in `02-first-line`, and this stays the thing
-they wrap.
+no HTTP and no MCP: those wrap this, not the other way round.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import yaml
 
@@ -27,6 +27,10 @@ class Incident:
     tools: MeridianTools
     case_path: Path
     checks_path: Path | None
+    # Who the run acts as. Kept rather than discarded after naming the actor:
+    # the facts an action is judged against carry the role, and an operator
+    # with no world asks the world for them.
+    identity: dict[str, Any]
 
 
 def open_incident(case_path: Path, *, role: str = "on-call") -> Incident:
@@ -34,7 +38,7 @@ def open_incident(case_path: Path, *, role: str = "on-call") -> Incident:
 
     `role` is an identity in `meridian/data/identities.yaml`, not a seat. Seats
     are ours and divide tool access; the role is who the run acts as, and every
-    incident runs as `on-call` (`00-main.md` §6).
+    incident runs as `on-call`.
     """
     case_path = Path(case_path)
     if not case_path.is_file():
@@ -66,4 +70,5 @@ def open_incident(case_path: Path, *, role: str = "on-call") -> Incident:
         tools=MeridianTools(sim, actor=identity["name"]),
         case_path=case_path,
         checks_path=checks_path if checks_path.is_file() else None,
+        identity=identity,
     )

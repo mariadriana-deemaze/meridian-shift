@@ -67,6 +67,57 @@ async def test_opening_an_incident_returns_a_token_per_server(control: httpx.Asy
 
 
 @pytest.mark.anyio
+async def test_opening_an_incident_returns_the_brief_to_prompt_with(
+    control: httpx.AsyncClient,
+) -> None:
+    """The operator holds no simulator, so this response is the only place a
+    brief can come from. Without it every prompt over the network names an
+    incident it cannot see, and does it quietly: a prompt built from missing
+    keys is still a prompt."""
+    body = await open_case(control, CASE)
+    brief = body["brief"]
+    assert brief["summary"] and brief["time"]
+    # The brief's id is the ticket in the fiction; the response's is the
+    # handle the routes are keyed by. Two things that both read as "the
+    # incident id", better said here than discovered in a prompt.
+    assert brief["incident_id"] != body["incident_id"]
+
+
+@pytest.mark.anyio
+async def test_the_world_describes_an_action_without_judging_it(
+    control: httpx.AsyncClient,
+) -> None:
+    """Attributes, no verdict. Whether a critical component may be restarted
+    mid-session is policy, decided operator-side in both topologies; answering
+    it here would make the two paths two sets of rules."""
+    incident_id = (await open_case(control, CASE))["incident_id"]
+    answer = await control.post(
+        f"/incident/{incident_id}/describe",
+        json={"action": "restart_instance", "target": "matching-engine-1"},
+    )
+    facts = answer.json()
+    assert facts["component"] == "matching-engine"
+    assert facts["critical"] is True
+    assert facts["role"] == "on-call"
+    assert not {"allowed", "verdict", "refused"} & set(facts)
+
+
+@pytest.mark.anyio
+async def test_an_unknown_target_is_described_rather_than_refused(
+    control: httpx.AsyncClient,
+) -> None:
+    """`component: None` is the honest answer and the gates handle it. A 404
+    would make a nonexistent target look like a broken control surface."""
+    incident_id = (await open_case(control, CASE))["incident_id"]
+    answer = await control.post(
+        f"/incident/{incident_id}/describe",
+        json={"action": "restart_instance", "target": "no-such-instance"},
+    )
+    assert answer.status_code == 200
+    assert answer.json()["component"] is None
+
+
+@pytest.mark.anyio
 async def test_the_trace_is_the_worlds_own(control: httpx.AsyncClient, world: World) -> None:
     """Not the operator's account of it. The world counts the call because the
     call went through the world, and the step number is the world's to give."""

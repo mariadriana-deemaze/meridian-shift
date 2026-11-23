@@ -15,6 +15,7 @@ import pytest
 from meridian.agent_runtime import IncidentDeps, identity_for
 from meridian.security import ActionRequest, describe_action
 from shift.operator.client import TraceMirror
+from shift.operator.facts import describe, described_by
 from shift.operator.gates import authorize, justified
 from shift.world.session import Incident, open_incident
 
@@ -197,6 +198,35 @@ def test_a_refused_action_leaves_no_audit_entry() -> None:
     unjustified = justified("restart_instance", "settlement-1", [], TraceMirror(), "settlement")
     assert unjustified.allowed is False
     assert len(incident.sim.executor.audit) == before == 0
+
+
+def test_with_a_world_in_this_process_the_facts_come_off_the_simulator() -> None:
+    incident = open_incident(CASE)
+    assert describe(_deps(incident), "restart_instance", "matching-engine-1").critical is True
+
+
+def test_with_no_world_the_facts_are_asked_for_and_rebuilt() -> None:
+    """Rebuilt into an `ActionRequest` rather than passed through as a dict,
+    so a renamed field fails here instead of arriving as a missing key that
+    reads as "not critical"."""
+    incident = open_incident(CASE)
+    answer = describe_action(_deps(incident), "restart_instance", "matching-engine-1").as_dict()
+    nowhere = IncidentDeps(tools=None, identity=identity_for("on-call"))  # type: ignore[arg-type]
+
+    with described_by(lambda *_: answer):
+        asked = describe(nowhere, "restart_instance", "matching-engine-1")
+    assert isinstance(asked, ActionRequest)
+    assert asked == describe_action(_deps(incident), "restart_instance", "matching-engine-1")
+
+
+def test_the_remote_describer_does_not_outlive_its_incident() -> None:
+    """A shift runs several incidents in one process. A describer left set by
+    the first would answer for the second against an incident already closed,
+    and the answer would look reasonable."""
+    incident = open_incident(CASE)
+    with described_by(lambda *_: {}):
+        pass
+    assert describe(_deps(incident), "restart_instance", "matching-engine-1").component
 
 
 def _deps(incident: Incident) -> IncidentDeps:

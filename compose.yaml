@@ -1,0 +1,112 @@
+# Meridian Shift — the world and the operator, one image, one network.
+#
+#   docker compose up                     # the replay shell on :8501, no key needed
+#   docker compose run --rm operator python -m shift.duty.run --incident inc-1-overrun --arm baseline
+#
+# Two services now. A gateway, a second network and a telemetry collector join
+# them later, each with the commit that makes it real.
+#
+# This file does not isolate the operator from the servers yet. It can open a
+# socket to :8001-8003, and that is correct until the gateway exists to be the
+# only door. What it does claim is that nothing is reachable from the host, and
+# that the operator addresses the world by service name. Both are untestable in
+# one process and both fail quietly: a server bound to 127.0.0.1 serves the
+# whole suite and accepts nothing from another container.
+
+# A merge key does not deep-merge. `<<: *image` merges top-level keys only, so
+# a service declaring its own `environment:` replaces the anchor's wholesale
+# and silently drops what was in it. Hence no `environment` in this anchor,
+# even though nothing is lost by it until the telemetry anchor arrives.
+x-image: &image
+  build:
+    context: .
+    dockerfile: Dockerfile
+  restart: unless-stopped
+
+# The shared secret for the control surface, which is the incident lifecycle.
+# The MCP tokens are a different thing, minted per incident from the case, for
+# the reason at the bottom of this file. The world refuses to serve an open
+# control surface without this one.
+x-control: &control
+  SHIFT_CONTROL_URL: http://world:8000
+  SHIFT_CONTROL_TOKEN: ${SHIFT_CONTROL_TOKEN:-dev-control-not-a-secret}
+
+services:
+  # ─ the world ───────────────────────────────────────────────────────────────
+  # Simulator, MeridianTools, MemoryStore and the vendor MCP servers in one
+  # process with them: the servers consume the domain object, so they live with
+  # it. `expose` and never `ports`, because a published server port is a route
+  # around the door the gateway is about to become.
+  world:
+    <<: *image
+    command: python -m shift.world
+    environment:
+      <<: *control
+      SHIFT_WORLD_HOST: 0.0.0.0
+    expose: ["8000", "8001", "8002", "8003"]
+    networks: [ops_net]
+    volumes:
+      - memory:/var/lib/shift/memory          # stores and per-incident snapshots
+      - ./scenarios:/app/scenarios:ro         # the fiction, read-only
+    healthcheck:
+      # A module because the runtime image is slim and has no curl. Healthy
+      # means the control surface answers and every MCP port accepts a
+      # connection. It says nothing about an incident being open: the operator
+      # opens one, and it does not start until this passes.
+      test: ["CMD", "python", "-m", "shift.world.health"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+      start_period: 5s
+
+  # ─ the operator ────────────────────────────────────────────────────────────
+  # Agents, gates, contracts, evaluator, duty runner, UI. Holds no state and
+  # no simulator. The only service that publishes a port, because a reviewer
+  # needs one and every other one is something to explain.
+  operator:
+    <<: *image
+    command: python -m shift.ui
+    # The model key lives here and only here. Optional because `up` is the
+    # replay demo and needs no key, so a clean clone with no .env must still
+    # come up. A bare `env_file: [.env]` fails the stack before it starts.
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      <<: *control
+      # What sends the runner at the network instead of an in-process
+      # simulator. Set here and nowhere else, so the same command works in
+      # both topologies without a flag.
+      SHIFT_WORLD_URL: http://world
+      SHIFT_RUNS_PATH: /app/runs
+      STREAMLIT_SERVER_ADDRESS: 0.0.0.0
+      STREAMLIT_SERVER_PORT: "8501"
+      STREAMLIT_BROWSER_GATHER_USAGE_STATS: "false"
+    ports: ["8501:8501"]
+    networks: [ops_net]
+    volumes:
+      - ./runs:/app/runs                      # persisted records; gitignored
+      - ./scenarios:/app/scenarios:ro
+    depends_on:
+      # The servers resolve their tool catalogues at connect time, so
+      # starting out of order fails looking like a scope error, not a race.
+      world: { condition: service_healthy }
+
+networks:
+  ops_net: {}
+
+volumes:
+  memory: {}
+
+# ─ A note on credentials, because this file deliberately does not hold them ─
+#
+# An earlier draft declared one static bearer token per server here. The
+# simulator makes that wrong: a server reads its granted scopes off the live
+# bearer token when there is one, and falls back to the case's
+# `mcp.credentials` block only when there is none. Static tokens here would
+# override the case, and the incident that takes a tool away works by granting
+# `tickets` fewer scopes in the case.
+#
+# So the world mints them per incident from the case and hands them back when
+# an incident opens. The case stays the one place that decides what is granted.
+# The secret in this file is for the control surface, which no model reaches.
