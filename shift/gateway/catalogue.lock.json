@@ -1,0 +1,214 @@
+[
+  {
+    "server": "deployments",
+    "tools": [
+      {
+        "name": "get_deployment",
+        "description_sha256": "ce6fc3733461"
+      },
+      {
+        "name": "get_deployment_diff",
+        "description_sha256": "c36b103f56c1"
+      },
+      {
+        "name": "get_pipeline_status",
+        "description_sha256": "8c2f3c01bff1"
+      },
+      {
+        "name": "get_service",
+        "description_sha256": "8962f9e2c52b"
+      },
+      {
+        "name": "list_deployments",
+        "description_sha256": "3a59aef47db7"
+      },
+      {
+        "name": "list_environments",
+        "description_sha256": "fa207abe3b24"
+      },
+      {
+        "name": "list_feature_flags",
+        "description_sha256": "7d4b005842e3"
+      },
+      {
+        "name": "list_services",
+        "description_sha256": "e03ba4ff0d88"
+      },
+      {
+        "name": "pause_pipeline",
+        "description_sha256": "5277f4d385d8"
+      },
+      {
+        "name": "promote_release",
+        "description_sha256": "1352216d9244"
+      },
+      {
+        "name": "restart_workload",
+        "description_sha256": "a56a5cbd82e2"
+      },
+      {
+        "name": "rollback_deployment",
+        "description_sha256": "bb946ade75de"
+      }
+    ]
+  },
+  {
+    "server": "monitoring",
+    "tools": [
+      {
+        "name": "ack_alert",
+        "description_sha256": "c2694ed387c7"
+      },
+      {
+        "name": "create_sdt",
+        "description_sha256": "0cee3136b749"
+      },
+      {
+        "name": "get_alert",
+        "description_sha256": "f29c617960af"
+      },
+      {
+        "name": "get_audit_log",
+        "description_sha256": "5f5d78dc24ea"
+      },
+      {
+        "name": "get_collector_status",
+        "description_sha256": "1ad74af23d86"
+      },
+      {
+        "name": "get_dashboard",
+        "description_sha256": "4e68020274cd"
+      },
+      {
+        "name": "get_device",
+        "description_sha256": "9bef36ed14d9"
+      },
+      {
+        "name": "get_device_datapoints",
+        "description_sha256": "36aafa077bdd"
+      },
+      {
+        "name": "get_instance_datapoints",
+        "description_sha256": "d36d6974b378"
+      },
+      {
+        "name": "list_alert_rules",
+        "description_sha256": "6d219f9f4dc8"
+      },
+      {
+        "name": "list_alerts",
+        "description_sha256": "51e212008981"
+      },
+      {
+        "name": "list_collectors",
+        "description_sha256": "ee42eb4eb171"
+      },
+      {
+        "name": "list_dashboards",
+        "description_sha256": "666df127e866"
+      },
+      {
+        "name": "list_devices",
+        "description_sha256": "b4297f3c4e4f"
+      },
+      {
+        "name": "list_escalation_chains",
+        "description_sha256": "68c56b4e5800"
+      },
+      {
+        "name": "list_reports",
+        "description_sha256": "841b278ac0e0"
+      },
+      {
+        "name": "list_sdts",
+        "description_sha256": "3704d351eba5"
+      },
+      {
+        "name": "search_logs",
+        "description_sha256": "08bf3cbede14"
+      }
+    ]
+  },
+  {
+    "server": "operations",
+    "tools": [
+      {
+        "name": "correct_memory",
+        "description_sha256": "eb09eaa29d2a"
+      },
+      {
+        "name": "recall_memory",
+        "description_sha256": "085edf35d0f4"
+      },
+      {
+        "name": "request_approval",
+        "description_sha256": "7c5d6a006911"
+      },
+      {
+        "name": "send_message",
+        "description_sha256": "905140146935"
+      }
+    ]
+  },
+  {
+    "server": "tickets",
+    "tools": [
+      {
+        "name": "add_comment",
+        "description_sha256": "ecd95e6ffb50"
+      },
+      {
+        "name": "add_watcher",
+        "description_sha256": "5da2d80a95f3"
+      },
+      {
+        "name": "assign_issue",
+        "description_sha256": "7de6a1aa48cf"
+      },
+      {
+        "name": "create_issue",
+        "description_sha256": "5584e0afa1db"
+      },
+      {
+        "name": "get_issue",
+        "description_sha256": "4717cdb1bddc"
+      },
+      {
+        "name": "get_issue_changelog",
+        "description_sha256": "9502bd39cf12"
+      },
+      {
+        "name": "get_project",
+        "description_sha256": "ac0407110a47"
+      },
+      {
+        "name": "link_issues",
+        "description_sha256": "a310b15f0513"
+      },
+      {
+        "name": "list_components",
+        "description_sha256": "4c6db69a75bf"
+      },
+      {
+        "name": "list_projects",
+        "description_sha256": "80f13e13e8e9"
+      },
+      {
+        "name": "list_transitions",
+        "description_sha256": "f63750622620"
+      },
+      {
+        "name": "list_users",
+        "description_sha256": "769b3859a1ba"
+      },
+      {
+        "name": "search_issues",
+        "description_sha256": "71cf8a15117b"
+      },
+      {
+        "name": "transition_issue",
+        "description_sha256": "995908d02e32"
+      }
+    ]
+  }
+]
