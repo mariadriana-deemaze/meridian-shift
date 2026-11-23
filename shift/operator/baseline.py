@@ -92,7 +92,9 @@ def build_toolsets(
     """
     mirror = mirror if mirror is not None else TraceMirror()
     if endpoints is None:
-        vendor = local_toolsets(build_local_servers(deps.tools), mirror)
+        vendor = local_toolsets(
+            build_local_servers(deps.tools, deps.memory, str(deps.identity["team"])), mirror
+        )
     else:
         vendor = toolsets_for(SEAT, endpoints, tokens or {}, mirror)
     readable = [toolset.filtered(_not_gated) for toolset in vendor]

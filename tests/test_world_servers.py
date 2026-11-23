@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 from fastmcp import Client, FastMCP
 
+from shift.world.control import MCP_PORTS
 from shift.world.servers import build_http_servers, mint_tokens, verifier_for
 from shift.world.session import open_incident
 from tests.conftest import mcp_client
@@ -46,9 +47,10 @@ def test_a_token_is_not_predictable_from_the_server_name() -> None:
     first, second = mint_tokens(open_incident(CASE)), mint_tokens(open_incident(CASE))
     assert first["tickets"] != second["tickets"]
     assert "tickets" not in first["tickets"]
-    # One token per server, not one token shared by three: a tickets token that
-    # also opens deployments makes control 4 unfalsifiable.
-    assert len(set(first.values())) == len(first) == 3
+    # One token per server, never one token shared: a tickets token that also
+    # opens deployments makes control 4 unfalsifiable. Counted against the port
+    # table, so a server added without a token of its own fails here.
+    assert len(set(first.values())) == len(first) == len(MCP_PORTS)
 
 
 @pytest.mark.anyio

@@ -12,7 +12,8 @@ from typing import Any
 
 import yaml
 
-from meridian.agent_runtime import identity_for
+from meridian.agent_runtime import identity_for, open_memory
+from meridian.memory import MemoryStore
 from meridian.scenarios import load_scenario
 from meridian.simulator import Simulator
 from meridian.tools import MeridianTools
@@ -31,6 +32,7 @@ class Incident:
     # the facts an action is judged against carry the role, and an operator
     # with no world asks the world for them.
     identity: dict[str, Any]
+    memory: MemoryStore
 
 
 def open_incident(case_path: Path, *, role: str = "on-call") -> Incident:
@@ -71,4 +73,5 @@ def open_incident(case_path: Path, *, role: str = "on-call") -> Incident:
         case_path=case_path,
         checks_path=checks_path if checks_path.is_file() else None,
         identity=identity,
+        memory=open_memory(scenario.memory_seed, None),
     )

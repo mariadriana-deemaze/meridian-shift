@@ -7,7 +7,7 @@
 # them later, each with the commit that makes it real.
 #
 # This file does not isolate the operator from the servers yet. It can open a
-# socket to :8001-8003, and that is correct until the gateway exists to be the
+# socket to :8001-8004, and that is correct until the gateway exists to be the
 # only door. What it does claim is that nothing is reachable from the host, and
 # that the operator addresses the world by service name. Both are untestable in
 # one process and both fail quietly: a server bound to 127.0.0.1 serves the
@@ -43,7 +43,7 @@ services:
     environment:
       <<: *control
       SHIFT_WORLD_HOST: 0.0.0.0
-    expose: ["8000", "8001", "8002", "8003"]
+    expose: ["8000", "8001", "8002", "8003", "8004"]
     networks: [ops_net]
     volumes:
       - memory:/var/lib/shift/memory          # stores and per-incident snapshots

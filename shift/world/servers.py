@@ -1,8 +1,11 @@
-"""The three vendor servers, served over HTTP behind one bearer token each.
+"""The servers this world serves, over HTTP behind one bearer token each.
+
+Three of them are the vendor servers, given. `operations` is ours and carries
+what none of them exposes.
 
 World-side. The operator gets a url and a token per server and no simulator at
-all, which is what makes control 4 — the server checking its own scopes — a
-real control rather than a convention the operator agrees to.
+all, which is what makes control 4, the server checking its own scopes, a real
+control rather than a convention the operator agrees to.
 """
 
 from __future__ import annotations
@@ -18,7 +21,9 @@ from fastmcp.tools import ToolResult
 
 from meridian.mcp_servers import deployments, monitoring, tickets
 from meridian.mcp_servers._base import settings_for
+from meridian.memory import MemoryStore
 from meridian.tools import MeridianTools
+from shift.world import operations
 from shift.world.session import Incident
 
 # Builder and defaults paired, so neither can arrive without the other.
@@ -30,6 +35,7 @@ VENDOR_SERVERS: dict[str, tuple[Callable[..., FastMCP], dict[str, Any]]] = {
     "deployments": (deployments.build, deployments.DEFAULTS),
 }
 
+OPERATIONS = "operations"
 TOKEN_BYTES = 24
 
 
@@ -53,7 +59,7 @@ def mint_tokens(incident: Incident) -> dict[str, str]:
     so holding one is the only way to use one, and a token kept from an earlier
     incident opens nothing.
     """
-    return {name: secrets.token_urlsafe(TOKEN_BYTES) for name in VENDOR_SERVERS}
+    return {name: secrets.token_urlsafe(TOKEN_BYTES) for name in (*VENDOR_SERVERS, OPERATIONS)}
 
 
 def verifier_for(incident: Incident, name: str, tokens: dict[str, str]) -> StaticTokenVerifier:
@@ -93,26 +99,57 @@ class TraceStamp(Middleware):
 
 
 def build_http_servers(incident: Incident, tokens: dict[str, str]) -> dict[str, FastMCP]:
-    """The three vendor servers, each behind its own token.
+    """Every server this world serves, each behind its own token.
 
     They share `incident.tools`, so they share one simulator and one trace: a
-    restart through `deployments` moves the metrics `monitoring` returns.
+    restart through `deployments` moves the metrics `monitoring` returns, and a
+    recall through `operations` lands in the same trace as both.
     """
-    return {
+    servers = {
         name: _stamped(build, incident.tools, verifier_for(incident, name, tokens))
         for name, (build, _) in VENDOR_SERVERS.items()
     }
+    servers[OPERATIONS] = _ours(incident.tools, incident.memory, team_of(incident), tokens)
+    return servers
 
 
-def build_local_servers(tools: MeridianTools) -> dict[str, FastMCP]:
-    """The same three servers in one process, for the offline path.
+def build_local_servers(
+    tools: MeridianTools, memory: MemoryStore | None = None, team: str = ""
+) -> dict[str, FastMCP]:
+    """The same servers in one process, for the offline path.
 
     No transport, so no credential: the scope check a token carries is control
     4, and control 4 is a property of being reached over a network. What the
     offline path keeps is the trace, the step numbers and every control that
     runs before the call leaves.
+
+    `operations` joins only when there is a store to back it. A run with memory
+    disabled has no notes to recall, and a tool that answers nothing whatever
+    it is asked is worse than one the model was never offered.
     """
-    return {name: _stamped(build, tools, None) for name, (build, _) in VENDOR_SERVERS.items()}
+    servers = {name: _stamped(build, tools, None) for name, (build, _) in VENDOR_SERVERS.items()}
+    if memory is not None:
+        servers[OPERATIONS] = _ours(tools, memory, team, None)
+    return servers
+
+
+def team_of(incident: Incident) -> str:
+    """Whose notes these are. The identity on duty decides, so a shift run as
+    another team recalls that team's notes and no one else's."""
+    return str(incident.identity["team"])
+
+
+def _ours(tools: MeridianTools, memory: MemoryStore, team: str, tokens: Any) -> FastMCP:
+    auth = (
+        None
+        if tokens is None
+        else StaticTokenVerifier(
+            tokens={tokens[OPERATIONS]: {"client_id": OPERATIONS, "scopes": operations.SCOPES}}
+        )
+    )
+    server = operations.build(tools, memory, team, auth=auth)
+    server.add_middleware(TraceStamp(tools))
+    return server
 
 
 def _stamped(build: Callable[..., FastMCP], tools: MeridianTools, auth: Any) -> FastMCP:

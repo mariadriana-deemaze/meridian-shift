@@ -41,7 +41,7 @@ CONTROL_PORT = 8000
 # One fixed port per server, as `docs/compose.yaml` publishes them. The
 # endpoint carries no incident id — `http://world:8001/mcp` — which is what
 # makes the world serve one incident at a time (`02-first-line/04`).
-MCP_PORTS = {"tickets": 8001, "monitoring": 8002, "deployments": 8003}
+MCP_PORTS = {"tickets": 8001, "monitoring": 8002, "deployments": 8003, "operations": 8004}
 
 Handler = Callable[[Request], Awaitable[JSONResponse]]
 

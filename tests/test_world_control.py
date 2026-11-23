@@ -62,7 +62,7 @@ async def read_settlement_over_mcp(world: World) -> dict[str, Any]:
 @pytest.mark.anyio
 async def test_opening_an_incident_returns_a_token_per_server(control: httpx.AsyncClient) -> None:
     body = await open_case(control, CASE)
-    assert set(body["tokens"]) == {"tickets", "monitoring", "deployments"}
+    assert set(body["tokens"]) == {"tickets", "monitoring", "deployments", "operations"}
     assert body["incident_id"] == "t-scored"
 
 

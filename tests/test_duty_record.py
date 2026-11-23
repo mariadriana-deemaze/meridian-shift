@@ -176,6 +176,7 @@ def test_a_world_url_expands_to_one_endpoint_per_server(monkeypatch: pytest.Monk
         "tickets": "http://world:8001/mcp",
         "monitoring": "http://world:8002/mcp",
         "deployments": "http://world:8003/mcp",
+        "operations": "http://world:8004/mcp",
     }
 
 
