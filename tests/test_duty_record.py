@@ -21,7 +21,7 @@ import pytest
 import shift
 from meridian import agent_runtime
 from shift.duty import run as duty_run
-from shift.duty.record import IncidentRecord
+from shift.duty.record import IncidentRecord, comparable
 from shift.duty.run import main
 from shift.duty.scripted import CAREFUL, ROLLS_BACK_THE_HERRING, run_offline
 
@@ -127,9 +127,12 @@ def test_two_runs_of_one_case_write_the_same_record(tmp_path: Path) -> None:
     first, second = tmp_path / "first", tmp_path / "second"
     main([*ARGV, "--out", str(first)])
     main([*ARGV, "--out", str(second)])
-    assert (first / RECORD).read_text(encoding="utf-8") == (second / RECORD).read_text(
-        encoding="utf-8"
+    read = (
+        IncidentRecord.from_json((where / RECORD).read_text(encoding="utf-8"))
+        for where in (first, second)
     )
+    one, two = read
+    assert comparable(one) == comparable(two)
 
 
 def test_the_runner_refuses_live_without_a_key(

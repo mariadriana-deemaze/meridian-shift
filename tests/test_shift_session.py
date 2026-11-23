@@ -16,6 +16,7 @@ from pathlib import Path
 
 import pytest
 
+from shift.duty.record import comparable
 from shift.duty.run import run_arm
 from shift.duty.scripted import CAREFUL
 from shift.world.operations import Memory
@@ -192,7 +193,7 @@ def test_an_incident_replays_from_a_snapshot_deterministically(shift: Shift) -> 
     first = run_second(shift)
     shift.restore(after_one)
     second = run_second(shift)
-    assert first.record().to_json() == second.record().to_json()  # type: ignore[attr-defined]
+    assert comparable(first.record()) == comparable(second.record())  # type: ignore[attr-defined]
 
 
 def test_an_incident_that_inherits_nothing_still_reaches_a_verdict(shift: Shift) -> None:

@@ -115,6 +115,7 @@ class DutyRun:
             effects=[record.public() for record in self.run.sim.executor.audit],
             refusals=refusals_in(self.run.messages),
             memory_after=_memory(self.run),
+            latency=latency_of(self.run.messages),
             passed=None if evaluation is None else evaluation.passed,
             error=self.run.error,
         )
@@ -187,6 +188,25 @@ def endpoints_for() -> dict[str, str]:
     if not base:
         return {}
     return {name: f"{base}:{port}{MCP_PATH}" for name, port in MCP_PORTS.items()}
+
+
+def latency_of(messages: Sequence[Any]) -> dict[str, Any]:
+    """Seconds in the agent loop, from the messages themselves.
+
+    First message out to last message in. Every message pydantic-ai keeps
+    carries its own timestamp, so this is the same measurement in both
+    topologies without timing the call sites separately — and it leaves out
+    world setup, evaluation and the file write, which are identical whichever
+    arm ran.
+
+    On a scripted offline run the number measures this machine rather than the
+    design. The comparison that means anything comes from the paid runs, and
+    the write-up says which population a figure came from.
+    """
+    stamps = sorted(stamp for stamp in (getattr(m, "timestamp", None) for m in messages) if stamp)
+    if len(stamps) < 2:
+        return {"agent_s": 0.0}
+    return {"agent_s": (stamps[-1] - stamps[0]).total_seconds()}
 
 
 def refusals_in(messages: Sequence[Any]) -> list[dict[str, Any]]:
@@ -390,6 +410,7 @@ def run_remote(case: Path, *, arm: Arm, model: Any, endpoints: dict[str, str]) -
         models={arm: _model_name(model)},
         effects=actions,
         refusals=refusals_in(list(result.all_messages())),
+        latency=latency_of(list(result.all_messages())),
         passed=evaluation.get("passed"),
     )
 

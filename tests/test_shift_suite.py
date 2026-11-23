@@ -20,7 +20,7 @@ import pytest
 from meridian.agent_runtime import PROVIDER_KEYS
 from meridian.memory import MemoryStore
 from shift.duty import run as duty_run
-from shift.duty.record import ShiftRecord
+from shift.duty.record import ShiftRecord, comparable
 from shift.duty.run import main, run_shift
 from shift.duty.scripted.models import SHORTCUT
 
@@ -111,7 +111,7 @@ def test_two_shifts_write_the_same_record(tmp_path: Path) -> None:
     day is a difference in the code."""
     first = run_shift(DAY_ONE, out=tmp_path / "first")
     second = run_shift(DAY_ONE, out=tmp_path / "second")
-    assert first.to_json() == second.to_json()
+    assert comparable(first) == comparable(second)
 
 
 def test_the_command_line_runs_a_day_and_reports_its_verdict(tmp_path: Path) -> None:
