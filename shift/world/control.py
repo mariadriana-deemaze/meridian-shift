@@ -336,9 +336,7 @@ def build_control_app(world: World) -> Starlette:
     async def open_shift_route(request: Request) -> JSONResponse:
         body = await request.json()
         shift = await world.open_shift(Path(body["shift"]))
-        return JSONResponse(
-            {"shift": shift.id, "role": shift.role, "incidents": shift.incidents}
-        )
+        return JSONResponse({"shift": shift.id, "role": shift.role, "incidents": shift.incidents})
 
     @guarded
     async def next_incident_route(request: Request) -> JSONResponse:

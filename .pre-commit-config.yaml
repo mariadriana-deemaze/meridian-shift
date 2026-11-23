@@ -31,3 +31,17 @@ repos:
         pass_filenames: false
         always_run: true
         stages: [pre-push]
+
+      # The whole day, end to end. pytest covers the pieces; this covers the
+      # one command the write-up and the review actually run, and it is where
+      # an incident that only works in isolation shows up.
+      #
+      # Identical to the step in .github/workflows/check.yml. Two spellings of
+      # one command is a CI failure nobody can reproduce locally.
+      - id: shift-suite
+        name: offline shift suite (no key, no network, no containers)
+        entry: uv run python -m shift.duty.run --shift scenarios/day-one
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [pre-push]

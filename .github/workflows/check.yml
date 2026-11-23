@@ -36,6 +36,11 @@ jobs:
       - run: uv run pyright
       - run: uv run pytest
 
+      # The whole day, end to end, and above the build for the same reason the
+      # build is last. Identical to the `shift-suite` hook in
+      # .pre-commit-config.yaml, and it needs nothing this job is not given.
+      - run: uv run python -m shift.duty.run --shift scenarios/day-one
+
       # Last, because it is the slowest step and the only one needing no Python
       # environment: a failing gate should report in seconds rather than after a
       # build. Build only — nothing is pushed, nothing is run, no container

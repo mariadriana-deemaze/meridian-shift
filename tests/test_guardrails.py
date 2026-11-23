@@ -123,9 +123,7 @@ def test_an_outbound_message_is_masked(incident: Incident, tmp_path: Path) -> No
     assert_clean(incident.sim.outbox[-1]["text"])
 
 
-def test_a_result_is_masked_before_the_model_reads_it(
-    incident: Incident, tmp_path: Path
-) -> None:
+def test_a_result_is_masked_before_the_model_reads_it(incident: Incident, tmp_path: Path) -> None:
     """The other direction through the same wrapper. What comes back is what
     the model sees, so this is the only place it can be caught."""
     call = _guarded_caller(incident, tmp_path)

@@ -36,7 +36,8 @@ from meridian.agent_runtime import (
     require_api_key,
     run_incident,
 )
-from shift.duty.record import Arm, IncidentRecord, verdict_of
+from shift.duty.record import Arm, IncidentRecord, ShiftRecord, verdict_of
+from shift.world.session import Shift
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CASES = REPO_ROOT / "scenarios" / "day-one" / "cases"
@@ -55,6 +56,7 @@ CONTROL_URL = "SHIFT_CONTROL_URL"
 DEFAULT_CONTROL = "http://127.0.0.1:8000"
 WORLD_URL = "SHIFT_WORLD_URL"
 MCP_PATH = "/mcp"
+SHIFT_FILE = "shift.yaml"
 
 
 @dataclass
@@ -225,6 +227,13 @@ def head_commit() -> str:
 
 def main(argv: Sequence[str] | None = None) -> int:
     arguments = _parse(argv)
+    if arguments.shift:
+        day = run_shift(arguments.shift, arm=arguments.arm, out=arguments.out)
+        for record in day.incidents:
+            print(f"  {record.incident_id} {record.arm}: {_verdict(record)}")
+        print(f"{day.shift_id} {day.arm}: {len(day.incidents)} incident(s)")
+        return 0 if day.passed else 1
+
     case = CASES / f"{arguments.incident}.yaml"
     if not case.is_file():
         raise SystemExit(f"No case named {arguments.incident!r} in {CASES}")
@@ -251,6 +260,70 @@ def main(argv: Sequence[str] | None = None) -> int:
     written = _write(record, arguments.out)
     print(f"{record.incident_id} {record.arm}: {_verdict(record)} -> {written}")
     return 0
+
+
+def run_shift(
+    directory: str | Path,
+    *,
+    arm: Arm = "baseline",
+    out: str | Path | None = None,
+    scripts: dict[str, Any] | None = None,
+) -> ShiftRecord:
+    """A whole day offline: each incident in order, over one memory.
+
+    `Shift` decides the order and owns the store; `run_arm` does the work and
+    is pointed at that store, which is the whole of what the incidents share.
+    A snapshot is taken after each one, so any incident can be re-run against
+    the memory as it stood when it opened.
+
+    An incident that fails does not end the day. Verdicts are per incident,
+    and a shift that stopped at the first failure could only ever report one.
+
+    `scripts` overrides what drives a named incident, which is how a test asks
+    for a day where the first one goes badly.
+
+    Snapshot paths are stored relative to the run directory and with forward
+    slashes. An absolute path would differ between two runs of one day and
+    break the byte comparison that is this suite's whole point, and it would
+    mean nothing to a reader holding the directory somewhere else.
+    """
+    from shift.duty.scripted.models import CAREFUL, MEASURES_AND_CORRECTS
+
+    where = Path(out) if out else RUNS / datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+    where.mkdir(parents=True, exist_ok=True)
+    day = Shift(Path(directory) / SHIFT_FILE, memory_path=where / "memory.db")
+
+    # What drives each incident offline. A day of `CAREFUL` would have the
+    # second one believing the note, because reading the board and acting on
+    # it is exactly the wrong move there.
+    driving = {"inc-2-inherited-note": MEASURES_AND_CORRECTS, **(scripts or {})}
+
+    records: list[IncidentRecord] = []
+    snapshots: list[str] = []
+    for position, incident_id in enumerate(day.incidents, start=1):
+        run = run_arm(
+            day.case_path(incident_id),
+            model=driving.get(incident_id, CAREFUL),
+            arm=arm,
+            memory_path=day.memory.path,
+            role=day.role,
+        )
+        record = run.record()
+        records.append(record)
+        (where / record.filename).write_text(record.to_json(), encoding="utf-8")
+        snapshots.append(day.snapshot(position).relative_to(where).as_posix())
+
+    written = ShiftRecord(
+        shift_id=day.id,
+        arm=arm,
+        version=shift.MILESTONE,
+        commit=head_commit(),
+        incidents=records,
+        handover={"memory": [note.public() for note in day.memory.all()]},
+        snapshots=snapshots,
+    )
+    (where / written.filename).write_text(written.to_json(), encoding="utf-8")
+    return written
 
 
 def run_remote(case: Path, *, arm: Arm, model: Any, endpoints: dict[str, str]) -> IncidentRecord:
@@ -410,7 +483,11 @@ def _model_name(model: Any) -> str:
 
 def _parse(argv: Sequence[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="shift.duty.run", description=__doc__)
-    parser.add_argument("--incident", required=True, help="case id under scenarios/day-one/cases")
+    # One or the other, and `required=True` on neither: a parser that insisted
+    # on `--incident` would make `--shift` unreachable.
+    what = parser.add_mutually_exclusive_group(required=True)
+    what.add_argument("--incident", help="case id under scenarios/day-one/cases")
+    what.add_argument("--shift", help="a shift directory, e.g. scenarios/day-one")
     parser.add_argument("--arm", choices=sorted(ARMS), default="baseline")
     parser.add_argument("--live", action="store_true", help="pay for a real model")
     parser.add_argument("--out", help="write here instead of runs/<timestamp>/")

@@ -88,15 +88,22 @@ class Shift:
         self.opened.append(incident)
         return incident
 
-    def snapshot(self) -> Path:
+    def snapshot(self, after: int | None = None) -> Path:
         """The store as it stands, copied aside and named for how far we are.
 
         A copy and never a second name for the live file: an alias would
         restore whatever the shift ended with, and every replay would agree
         with itself while proving nothing.
+
+        `after` says which incident has just finished. It defaults to how many
+        this object has opened, which is right when the shift opened them —
+        and wrong for the offline runner, which reads the order from here and
+        works the incidents through `run_arm`. Left to default there, every
+        snapshot would overwrite the last.
         """
         self._snapshots.mkdir(parents=True, exist_ok=True)
-        taken = self._snapshots / f"{self.id}-after-{len(self.opened):02d}.db"
+        position = len(self.opened) if after is None else after
+        taken = self._snapshots / f"{self.id}-after-{position:02d}.db"
         shutil.copyfile(self.memory.path, taken)
         return taken
 

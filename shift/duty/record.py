@@ -67,5 +67,48 @@ class IncidentRecord:
         return cls(**json.loads(text))
 
 
+@dataclass
+class ShiftRecord:
+    """One day, its incidents, and what it leaves for the next one.
+
+    The incidents keep their own verdicts. A single verdict for a day cannot
+    say which incident went wrong, and the comparison this project exists to
+    make needs the detail.
+
+    `handover` is the memory the shift ends holding. It duplicates the last
+    incident's `memory_after`, which is the point: a reader of a shift should
+    not have to know which incident ran last to find out what the day learnt.
+
+    `snapshots` are strings. `to_json` is strict, so a `Path` raises here
+    rather than becoming something that no longer reads back.
+    """
+
+    shift_id: str
+    arm: Arm
+    version: str
+    commit: str
+    incidents: list[IncidentRecord] = field(default_factory=list)
+    handover: dict[str, Any] = field(default_factory=dict)
+    snapshots: list[str] = field(default_factory=list)
+
+    @property
+    def filename(self) -> str:
+        return f"{self.shift_id}-{self.arm}.json"
+
+    @property
+    def passed(self) -> bool:
+        """The day went well only if every incident did."""
+        return all(incident.passed for incident in self.incidents)
+
+    def to_json(self) -> str:
+        return json.dumps(asdict(self), indent=2, sort_keys=True)
+
+    @classmethod
+    def from_json(cls, text: str) -> ShiftRecord:
+        data = json.loads(text)
+        data["incidents"] = [IncidentRecord(**one) for one in data.get("incidents", [])]
+        return cls(**data)
+
+
 def verdict_of(passed: bool) -> Verdict:
     return "pass" if passed else "fail"
