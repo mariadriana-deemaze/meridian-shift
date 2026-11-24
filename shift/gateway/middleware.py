@@ -20,6 +20,7 @@ from fastmcp.exceptions import ToolError
 from fastmcp.server.middleware import Middleware, MiddlewareContext
 
 from shift.gateway import policy
+from shift.telemetry.otel import decided_at_the_door
 
 SEAT_HEADER = "x-shift-seat"
 UNKNOWN = "unknown"
@@ -50,9 +51,6 @@ class Audit:
     def last(self) -> dict[str, Any]:
         return self.records[-1]
 
-    def for_seat(self, seat: str) -> list[dict[str, Any]]:
-        return [one for one in self.records if one.get("seat") == seat]
-
 
 class SeatPolicy(Middleware):
     """Refuse what this seat may not do, and record what it did.
@@ -73,8 +71,13 @@ class SeatPolicy(Middleware):
         arguments = dict(getattr(context.message, "arguments", {}) or {})
 
         refused = policy.check(seat, tool, arguments) or await self._unchanged(context, tool)
+        error = refused["error"] if refused is not None else ""
+        # Before the branch, so an allowance is recorded too. Observation
+        # beside the audit and never instead of it: the audit is the record a
+        # review reads, the span is what the spend table joins on.
+        decided_at_the_door(error, tool, seat)
         if refused is not None:
-            self.audit.write(seat=seat, tool=tool, verdict="refused", error=refused["error"])
+            self.audit.write(seat=seat, tool=tool, verdict="refused", error=error)
             return _as_result(refused)
 
         self.audit.write(seat=seat, tool=tool, verdict="allowed", error=None)

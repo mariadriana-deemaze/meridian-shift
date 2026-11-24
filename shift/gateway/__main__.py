@@ -61,6 +61,12 @@ def serve() -> None:
     import uvicorn
 
     from shift.gateway.app import build_remote_gateway
+    from shift.telemetry.otel import configure
+
+    # The door raises a span per decision, so this has to happen before it
+    # accepts anything. Which incident those spans belong to is learnt later,
+    # when the door first brokers the world's credentials.
+    configure("gateway")
 
     found = upstreams()
     if not found:

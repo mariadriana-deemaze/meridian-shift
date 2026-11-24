@@ -3,7 +3,7 @@
 #   docker compose up                     # the replay shell on :8501, no key needed
 #   docker compose run --rm operator python -m shift.duty.run --incident inc-1-overrun --arm baseline
 #
-# Three services now. A telemetry collector joins them later.
+# Four services: the world, the gateway, the operator, and a span sink.
 #
 # **The point of this file is not packaging.** It is that `operator` has no
 # route to the servers at all: they sit on an internal network it is not on,
@@ -33,6 +33,24 @@ x-control: &control
   SHIFT_CONTROL_URL: http://world:8000
   SHIFT_CONTROL_TOKEN: ${SHIFT_CONTROL_TOKEN:-dev-control-not-a-secret}
 
+# Where spans go. Read by `shift.telemetry.otel`: unset, the provider records
+# and drops, which is what the offline suite and a developer running one
+# incident by hand both want.
+#
+# **This is the second anchor merged inside an `environment:` block, and that
+# is the trap.** A YAML merge key does not deep-merge, and a sequence is how
+# two anchors are merged at all: `<<: *otel` where `<<: [*control, *otel]` was
+# meant drops the control secret wholesale. Every service still starts, the
+# world refuses to serve an open control surface, and nothing says why.
+#
+# `OTEL_SERVICE_NAME` is deliberately not here. Each service sets its own, or
+# all three spans arrive under one name and the sink cannot say which process
+# raised them.
+x-otel: &otel
+  OTEL_EXPORTER_OTLP_ENDPOINT: http://collector:4318
+  OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
+  OTEL_TRACES_EXPORTER: otlp
+
 services:
   # ─ the world ───────────────────────────────────────────────────────────────
   # Simulator, MeridianTools, MemoryStore and the vendor MCP servers in one
@@ -43,7 +61,8 @@ services:
     <<: *image
     command: python -m shift.world
     environment:
-      <<: *control
+      <<: [*control, *otel]
+      OTEL_SERVICE_NAME: world
       SHIFT_WORLD_HOST: 0.0.0.0
     expose: ["8000", "8001", "8002", "8003", "8004"]
     # `world_net` alone. This one line is the isolation claim: the operator is
@@ -73,7 +92,8 @@ services:
     <<: *image
     command: python -m shift.gateway
     environment:
-      <<: *control
+      <<: [*control, *otel]
+      OTEL_SERVICE_NAME: gateway
       SHIFT_GATEWAY_HOST: 0.0.0.0
       SHIFT_UPSTREAM_TICKETS: http://world:8001/mcp
       SHIFT_UPSTREAM_MONITORING: http://world:8002/mcp
@@ -107,7 +127,8 @@ services:
       - path: .env
         required: false
     environment:
-      <<: *control
+      <<: [*control, *otel]
+      OTEL_SERVICE_NAME: operator
       # Both through the gateway, on one port and two surfaces: `/mcp` is the
       # door a model speaks through, and the control paths are the lifecycle
       # the duty runner drives. The operator is on `ops_net` alone, so neither
@@ -129,6 +150,27 @@ services:
       # dependency on a service it has no route to — which still parses, and
       # is why it is easy to leave behind.
       gateway: { condition: service_healthy }
+
+  # ─ the span sink ───────────────────────────────────────────────────────────
+  # On both networks, and it has to be: the world is on `world_net` alone and
+  # still has to export. That does not weaken the isolation — a span sink is
+  # not a proxy, and nothing on `ops_net` can route a TCP connection through it
+  # to `:8002`. Adding a service to both networks is precisely the change that
+  # could open a route, so the check is the refused connection itself and not a
+  # count of network memberships.
+  #
+  # No healthcheck and no `depends_on` anywhere pointing at it. A service that
+  # waited for the collector would be a stack that does not come up when
+  # telemetry is broken, and telemetry is observation.
+  collector:
+    image: otel/opentelemetry-collector-contrib:0.137.0
+    command: ["--config=/etc/collector.yaml"]
+    restart: unless-stopped
+    volumes:
+      - ./collector.yaml:/etc/collector.yaml:ro
+      - ./runs:/var/lib/shift/spans       # so `spans.jsonl` lands beside the records
+    networks: [world_net, ops_net]
+    expose: ["4317", "4318"]
 
 networks:
   # The servers are reachable only from here, and the operator is not on it.

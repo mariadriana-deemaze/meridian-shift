@@ -25,6 +25,7 @@ from shift.operator.facts import describe
 from shift.operator.gates.authorize import authorize
 from shift.operator.gates.justified import justified
 from shift.operator.reconcile import already_applied, intent_key, reconciled
+from shift.telemetry.otel import decided
 
 DEPLOYMENTS = "deployments"
 
@@ -59,10 +60,12 @@ async def gated(
     request = describe(ctx.deps, action, target, ref)
 
     supported = justified(action, target, evidence, mirror, request.component)
+    decided(supported, tool)
     if not supported.allowed:
         return refused(supported)
 
     permitted = authorize(request, ledger)
+    decided(permitted, tool)
     if not permitted.allowed:
         return refused(permitted) | await _asked_for(request, toolset, ledger, permitted)
 

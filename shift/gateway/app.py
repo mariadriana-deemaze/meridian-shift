@@ -17,6 +17,7 @@ from typing import Any
 from fastmcp import FastMCP
 
 from shift.gateway.middleware import SEAT_HEADER, UNKNOWN, Audit, SeatPolicy
+from shift.telemetry.otel import serving
 
 GATEWAY = "shift-gateway"
 
@@ -125,7 +126,12 @@ def current_tokens() -> dict[str, str]:
             timeout=5.0,
         )
         answer.raise_for_status()
-        return dict(answer.json().get("tokens", {}))
+        body = answer.json()
+        # The one place the door learns which incident it is serving. It never
+        # opens one, so without this every span it raises is unattributable —
+        # and an unattributable span still counts toward the totals.
+        serving(str(body.get("incident_id", "")))
+        return dict(body.get("tokens", {}))
     except Exception:  # the world is not up, or no incident is open
         return {}
 

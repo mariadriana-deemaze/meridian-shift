@@ -19,6 +19,7 @@ import os
 
 import uvicorn
 
+from shift.telemetry.otel import configure
 from shift.world.control import CONTROL_PORT, MCP_PORTS, MountedServer, World, build_control_app
 
 HOST = "SHIFT_WORLD_HOST"
@@ -36,6 +37,10 @@ async def serve(host: str) -> None:
 
 
 def main() -> None:
+    # Before the ports open, so a span raised while serving the first request
+    # has somewhere to go. With no `OTEL_EXPORTER_OTLP_ENDPOINT` this records
+    # and drops, which is what running the world by hand should do.
+    configure("world")
     asyncio.run(serve(os.getenv(HOST, "127.0.0.1")))
 
 

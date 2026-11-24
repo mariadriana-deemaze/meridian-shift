@@ -37,6 +37,7 @@ from meridian.agent_runtime import (
     run_incident,
 )
 from shift.duty.record import Arm, IncidentRecord, ShiftRecord, verdict_of
+from shift.telemetry.otel import UNKNOWN, instrument_agents, working
 from shift.world.session import Shift
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -150,23 +151,41 @@ def run_arm(
     max_requests: int | dict[str, int] = MAX_REQUESTS,
     role: str = ROLE,
     memory_path: str | Path | None = None,
+    shift_id: str = UNKNOWN,
+    run_id: str = UNKNOWN,
 ) -> DutyRun:
     """One arm over one case in this process. `model` is whatever drives it.
 
     `memory_path` is how an incident joins a shift: point every incident of a
     day at one store and the notes cross, which is the whole of what a shift
     shares. Left unset the run gets a store of its own and inherits nothing.
+
+    `shift_id` and `run_id` only reach the spans. An incident worked on its own
+    belongs to no day, and borrowing its own id for one would invent a shift in
+    the spend table.
     """
     module = import_module(ARMS[arm])
-    run = run_incident(
-        module,
-        Path(case),
-        model=model,
-        max_requests=max_requests,
-        role=role,
-        memory_path=memory_path,
-    )
+    with working(_case_id(case), shift_id, run_id):
+        run = run_incident(
+            module,
+            Path(case),
+            model=model,
+            max_requests=max_requests,
+            role=role,
+            memory_path=memory_path,
+        )
     return DutyRun(run, arm=arm, model=name or _model_name(model))
+
+
+def _case_id(case: str | Path) -> str:
+    """The incident id, from the case the run was pointed at.
+
+    The filename and not the `id:` inside it, because the spans are stamped
+    before the case is loaded. `test_the_incident_id_comes_from_the_case_not_the_filename`
+    holds the two equal for every scored case, and the fixtures that differ
+    are never run under a collector.
+    """
+    return Path(case).stem
 
 
 def endpoints_for() -> dict[str, str]:
@@ -266,6 +285,10 @@ def head_commit() -> str:
 
 def main(argv: Sequence[str] | None = None) -> int:
     arguments = _parse(argv)
+    # Here and not in `run_arm`: the suite instruments itself per test, and a
+    # runner that instrumented on import would have every test in the process
+    # exporting into whichever provider was built first.
+    instrument_agents("operator")
     if arguments.shift:
         day = run_shift(arguments.shift, arm=arguments.arm, out=arguments.out)
         for record in day.incidents:
@@ -276,6 +299,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     case = CASES / f"{arguments.incident}.yaml" if arguments.incident else None
     if case is not None and not case.is_file():
         raise SystemExit(f"No case named {arguments.incident!r} in {CASES}")
+
+    where = _destination(arguments.out)
 
     # `--live` says what drives the arm. The environment says where the world
     # is. A scripted arm against a containerised world proves the network
@@ -297,18 +322,26 @@ def main(argv: Sequence[str] | None = None) -> int:
         # neither of them is not the situation this answers.
         if not endpoints:
             raise SystemExit("--resume needs a world to re-attach to; set SHIFT_GATEWAY_URL")
-        record = resume(arguments.resume, arm=arguments.arm, model=model, endpoints=endpoints)
-        written = _write(record, arguments.out)
+        record = resume(
+            arguments.resume,
+            arm=arguments.arm,
+            model=model,
+            endpoints=endpoints,
+            run_id=where.name,
+        )
+        written = _write(record, where)
         print(f"{record.incident_id} {record.arm}: resumed, {_verdict(record)} -> {written}")
         return 0
 
     assert case is not None
     if endpoints:
-        record = run_remote(case, arm=arguments.arm, model=model, endpoints=endpoints)
+        record = run_remote(
+            case, arm=arguments.arm, model=model, endpoints=endpoints, run_id=where.name
+        )
     else:
-        record = run_arm(case, model=model, arm=arguments.arm).record()
+        record = run_arm(case, model=model, arm=arguments.arm, run_id=where.name).record()
 
-    written = _write(record, arguments.out)
+    written = _write(record, where)
     print(f"{record.incident_id} {record.arm}: {_verdict(record)} -> {written}")
     return 0
 
@@ -343,8 +376,7 @@ def run_shift(
     """
     from shift.duty.scripted.models import CAREFUL, MEASURES_AND_CORRECTS
 
-    where = Path(out) if out else RUNS / datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
-    where.mkdir(parents=True, exist_ok=True)
+    where = _destination(out)
 
     # A shift starts with an empty store. Without this, running twice into one
     # `--out` opens the store the last run left and the day inherits its own
@@ -368,6 +400,8 @@ def run_shift(
             arm=arm,
             memory_path=day.memory.path,
             role=day.role,
+            shift_id=day.id,
+            run_id=where.name,
         )
         record = run.record()
         records.append(record)
@@ -387,7 +421,14 @@ def run_shift(
     return written
 
 
-def run_remote(case: Path, *, arm: Arm, model: Any, endpoints: dict[str, str]) -> IncidentRecord:
+def run_remote(
+    case: Path,
+    *,
+    arm: Arm,
+    model: Any,
+    endpoints: dict[str, str],
+    run_id: str = UNKNOWN,
+) -> IncidentRecord:
     """The world is somewhere else and owns everything.
 
     Remote rather than paid: a scripted model over these same endpoints is how
@@ -410,7 +451,7 @@ def run_remote(case: Path, *, arm: Arm, model: Any, endpoints: dict[str, str]) -
         body = opened.json()
         incident_id, tokens = body["incident_id"], body["tokens"]
 
-        with described_by(_describer(control, incident_id)):
+        with described_by(_describer(control, incident_id)), working(incident_id, run_id=run_id):
             result, usage = _drive(arm, model, endpoints, tokens, body["brief"])
         return _recorded(control, incident_id, arm, model, result, usage)
 
@@ -466,7 +507,14 @@ def _recorded(
     )
 
 
-def resume(incident_id: str, *, arm: Arm, model: Any, endpoints: dict[str, str]) -> IncidentRecord:
+def resume(
+    incident_id: str,
+    *,
+    arm: Arm,
+    model: Any,
+    endpoints: dict[str, str],
+    run_id: str = UNKNOWN,
+) -> IncidentRecord:
     """Work an incident the world still has open, holding only its id.
 
     Nothing is handed over and nothing was kept. The keys are not read back
@@ -490,7 +538,10 @@ def resume(incident_id: str, *, arm: Arm, model: Any, endpoints: dict[str, str])
     ) as control:
         found = standing(control, incident_id)
         mirror = TraceMirror.rebuilt(found["trace"])
-        with described_by(_describer(control, incident_id)):
+        with (
+            described_by(_describer(control, incident_id)),
+            working(incident_id, run_id=run_id),
+        ):
             result, usage = _drive(arm, model, endpoints, found["tokens"], found["brief"], mirror)
         return _recorded(control, incident_id, arm, model, result, usage)
 
@@ -549,9 +600,20 @@ def _drive(
     }
 
 
-def _write(record: IncidentRecord, out: str | None) -> Path:
+def _destination(out: str | Path | None) -> Path:
+    """Where this run's record goes, settled before the run starts.
+
+    Before and not after, because the run id stamped on every span is this
+    directory's name. Chosen once the run is over, a span raised during it
+    would carry no run id and the write-up could not tell this run's model
+    time from an earlier run's in the collector's one file.
+    """
     directory = Path(out) if out else RUNS / datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     directory.mkdir(parents=True, exist_ok=True)
+    return directory
+
+
+def _write(record: IncidentRecord, directory: Path) -> Path:
     path = directory / record.filename
     path.write_text(record.to_json(), encoding="utf-8")
     return path

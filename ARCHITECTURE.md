@@ -149,3 +149,46 @@ being a container that will not start.
 make these numbers incomparable to the expectations the cases are written
 against, and the brief asks for an evaluation rather than a new way of
 evaluating.
+
+## Deployment
+
+The system runs under Compose today and nothing in it is written for a
+particular host, so what a real deployment needs is set by the shape already
+here rather than by any provider. It needs a container runtime that can run four
+long-lived services from three images, two network tiers so the world has no
+inbound path from outside and the gateway is the only way in, a firewall rule
+per tier doing the work `internal: true` does now, two durable filesystems, a
+secret store that reaches one service and not the others, and one HTTP entry
+point in front of the UI that supports WebSockets and pins a browser to a
+backend, because Streamlit holds a session per connection.
+
+The two filesystems are the part worth planning. The memory store and its
+per-incident snapshots live on a volume the world owns; the run directory is
+written by the operator and by the collector and read back by the UI, so it has
+to be shared between the three. Object storage would be the better home for
+finished run records, except the UI reads them as files and the collector
+exports spans as a file, which makes that a code change rather than a
+deployment one. The model key moves out of `.env` into whatever the host offers
+and is injected into the operator alone, which is the rule the compose file
+already applies. The scenarios can stay baked into the image, since they change
+only when a case does.
+
+On AWS that reads as ECS on Fargate from one ECR repository with the three
+commands as three task definitions, subnets in one VPC for the two tiers,
+security groups for the rules, EFS access points for the two filesystems,
+Secrets Manager for the key, and an Application Load Balancer in front of 8501;
+the collector becomes the AWS Distro for OpenTelemetry exporting to CloudWatch
+or X-Ray rather than to a file. None of that is required. The same shape lands
+on a single VPS with Compose and a reverse proxy, on Kubernetes anywhere with
+two namespaces and a network policy, or on Fly, Render or Hetzner with their own
+equivalents, and the choice would come down to what the memory and run volumes
+cost rather than to anything in the design.
+
+The constraint worth naming is that the world does not scale, wherever it runs.
+It holds the simulator in memory and owns the trace and the action log, so there
+is exactly one of it, no autoscaler applies to it, and a replacement instance
+starts an empty world, which ends the shift rather than interrupting it. That is
+the same limit that put the four servers in one process, and in a deployment it
+stops being an implementation detail and becomes the topology. Paid shifts would
+stay manual too, as one-off invocations rather than anything scheduled, for the
+same reason they are manual here.

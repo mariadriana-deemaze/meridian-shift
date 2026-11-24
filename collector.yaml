@@ -1,0 +1,52 @@
+# OpenTelemetry collector — Meridian Shift.
+#
+# Spans are not decoration here: the spend and latency tables in the write-up
+# are read off them. So they are written to a file beside the persisted shifts,
+# which is what makes them survive the session. No backend, no UI, no dashboard
+# — a dashboard would be another thing to run, and the numbers are read by
+# `shift.evaluate`.
+
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+      http:
+        endpoint: 0.0.0.0:4318
+
+processors:
+  # Spans arrive from three services and have to be joinable by shift and
+  # incident. The ids are attributes the services set themselves — the
+  # collector adds nothing and could not: it has no idea which run is open.
+  # This only keeps batches small enough that a crash loses little.
+  batch:
+    timeout: 2s
+    send_batch_size: 128
+
+exporters:
+  # One file for every run, not one per run: the collector has no notion of our
+  # run directories. Mounted at `./runs`, so this is `runs/spans.jsonl`, and
+  # `shift.id` / `incident.id` on every span are what let it be sliced apart
+  # again.
+  file:
+    path: /var/lib/shift/spans/spans.jsonl
+    rotation:
+      max_megabytes: 64
+      max_backups: 4
+  # Kept on so a failing paid run is debuggable from `docker compose logs`
+  # without starting a second tool.
+  debug:
+    verbosity: normal
+
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [file, debug]
+  telemetry:
+    logs:
+      # `info` and not `warn`, because the `debug` exporter writes at info.
+      # At `warn` it is configured, enabled, and silent — the kind of dead
+      # config that reads as working until the run you needed it for.
+      level: info

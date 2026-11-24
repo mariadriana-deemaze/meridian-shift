@@ -19,6 +19,12 @@ dependencies = [
     "python-dotenv>=1.0.0",
     "pyyaml>=6.0",
     "streamlit>=1.40.0",
+    # Spans are not decoration: the spend and latency tables in the write-up
+    # are read off them. The API alone arrives transitively and can only
+    # record into a no-op provider, so the SDK is what makes a span exist and
+    # the OTLP exporter is what gets it out of the process.
+    "opentelemetry-sdk>=1.30",
+    "opentelemetry-exporter-otlp-proto-http>=1.30",
 ]
 
 [dependency-groups]
