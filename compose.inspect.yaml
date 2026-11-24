@@ -1,0 +1,18 @@
+# Overlay: publish the gateway so its per-seat tool listings can be read by
+# hand. Not part of the default stack — see plan.md §12.1.
+#
+#   docker compose -f compose.yaml -f compose.inspect.yaml up
+#
+# This is an overlay rather than a Compose profile because a profile can only
+# add or remove a whole service; it cannot add a published port to one that is
+# already defined. An overlay keeps `compose.yaml` honest: in the file that
+# ships, nothing but the UI is reachable from the host.
+#
+# Note what this does and does not prove. Publishing :8080 lets you confirm that
+# the gateway shows a different tool list per seat identity. It does not open a
+# route from the operator to the servers — they stay on `world_net`, which is
+# internal, and the operator is still not on it.
+
+services:
+  gateway:
+    ports: ["8080:8080"]

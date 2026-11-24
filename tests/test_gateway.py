@@ -13,6 +13,7 @@ gate refusal is what stops an evaluation crediting the wrong control.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import tempfile
 from pathlib import Path
@@ -260,6 +261,49 @@ def test_a_gateway_with_no_lock_file_refuses_everything() -> None:
     from shift.gateway.catalogue import locked
 
     assert locked(Path(tempfile.mkdtemp()) / "absent.json") == {}
+
+
+# Reading the catalogues by hand ------------------------------------------
+
+
+def test_the_seats_command_lists_what_each_seat_is_offered() -> None:
+    """Through `build_gateway`, so what it prints is what the policy will
+    decide. A command that read `SEAT_TOOLS` and formatted it would agree with
+    the table by construction and tell nobody anything."""
+    from shift.gateway.__main__ import catalogues
+
+    found = catalogues(CASE)
+    assert set(found) == set(policy.SEAT_TOOLS)
+    for seat, tools in found.items():
+        assert set(tools) == set(policy.SEAT_TOOLS[seat]), seat
+
+
+def test_the_seats_command_reads_the_world_and_not_the_table(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The other half. Narrow a seat's set and the listing narrows with it —
+    which is only true because the listing comes from the door."""
+    from shift.gateway.__main__ import catalogues
+
+    monkeypatch.setitem(policy.SEAT_TOOLS, "triage", frozenset({A_READ}))
+    assert catalogues(CASE)["triage"] == [A_READ]
+
+
+def test_the_seats_command_goes_remote_when_the_world_is_elsewhere(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Two paths and the environment picks. In a container the point is the
+    door that is actually running; in this process there is none, and a
+    command that only ever listed locally would answer a different question
+    from the one `docker compose exec gateway` is asking."""
+    from shift.gateway import __main__ as entry
+
+    asked: list[str] = []
+    monkeypatch.setenv("SHIFT_UPSTREAM_MONITORING", "http://world:8002/mcp")
+    monkeypatch.setattr(entry, "_remote_listing", lambda found, case: asked.append(str(found)))
+    with contextlib.suppress(Exception):
+        entry.catalogues(CASE)
+    assert asked, "the upstreams were set and it listed locally anyway"
 
 
 # Scopes and the audit -----------------------------------------------------

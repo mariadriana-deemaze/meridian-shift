@@ -1,10 +1,16 @@
-"""`python -m shift.gateway`, and the command that writes the lock.
+"""`python -m shift.gateway`, and the two commands beside it.
 
     python -m shift.gateway            # serve on :8080
     python -m shift.gateway lock       # regenerate catalogue.lock.json
+    python -m shift.gateway seats      # print each seat's catalogue
 
 The lock is generated, never hand-written: a fingerprint typed by a person is
 a fingerprint of whatever they believed the description said.
+
+`seats` exists because the alternative was a paragraph of README teaching
+somebody `StreamableHttpTransport` to answer "what can Triage see". It lists
+through `build_gateway`, so what it prints is what the policy will decide, not
+a second reading of `SEAT_TOOLS`.
 """
 
 from __future__ import annotations
@@ -28,6 +34,13 @@ UPSTREAM = "SHIFT_UPSTREAM_"
 _FIXTURES = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "cases"
 BASELINE_CASE = _FIXTURES / "minimal.yaml"
 
+# What `seats` lists against when nothing else is named. A scored case rather
+# than the fixture above: the point is seeing the catalogues a real incident
+# serves.
+DEFAULT_CASE = (
+    Path(__file__).resolve().parents[2] / "scenarios" / "day-one" / "cases" / "inc-1-overrun.yaml"
+)
+
 
 def upstreams() -> dict[str, str]:
     """Server name to url, from `SHIFT_UPSTREAM_MONITORING` and friends."""
@@ -36,6 +49,93 @@ def upstreams() -> dict[str, str]:
         for name, url in os.environ.items()
         if name.startswith(UPSTREAM) and url
     }
+
+
+def catalogues(case: Path | None = None) -> dict[str, list[str]]:
+    """What each seat is offered, through the door that will judge it.
+
+    Over the network when `SHIFT_UPSTREAM_*` names the world, in this process
+    from a case otherwise. Both build the same `SeatPolicy`, so neither is a
+    second opinion about the seat table — which a command that read
+    `SEAT_TOOLS` and printed it would be.
+
+    Remotely this needs an incident open, and opens one if none is. Each
+    server accepts a token minted when an incident does, so an idle world has
+    nothing for the door to pass on and every seat lists nothing. That is
+    correct and it reads exactly like a broken gateway.
+    """
+    from shift.gateway.policy import SEAT_TOOLS
+
+    found = upstreams()
+    builder = _remote_listing(found, case) if found else _local_listing(case)
+    return {seat: sorted(builder(seat)) for seat in sorted(SEAT_TOOLS)}
+
+
+def _local_listing(case: Path | None) -> Any:
+    """One gateway in this process, in front of one case's servers."""
+    from meridian.memory import MemoryStore
+    from shift.gateway.app import build_gateway
+    from shift.world.servers import build_local_servers
+    from shift.world.session import open_incident
+
+    incident = open_incident(case or DEFAULT_CASE)
+    store = MemoryStore(Path(tempfile.mkdtemp(prefix="shift-seats-")) / "memory.db")
+    servers = build_local_servers(incident.tools, store, str(incident.identity["team"]))
+
+    def listed(seat: str) -> list[str]:
+        gateway, _ = build_gateway(servers, seat_of=lambda _: seat)
+        return [tool.name for tool in asyncio.run(gateway.list_tools())]
+
+    return listed
+
+
+def _remote_listing(found: dict[str, str], case: Path | None) -> Any:
+    """The door as it is actually running, asked once per seat."""
+    from fastmcp import Client
+    from fastmcp.client.transports import StreamableHttpTransport
+
+    from shift.gateway.middleware import SEAT_HEADER
+
+    _ensure_open(case)
+    url = os.getenv("SHIFT_GATEWAY_SELF", f"http://127.0.0.1:{os.getenv(PORT, GATEWAY_PORT)}/mcp")
+
+    def listed(seat: str) -> list[str]:
+        async def ask() -> list[str]:
+            transport = StreamableHttpTransport(url, headers={SEAT_HEADER: seat})
+            async with Client(transport) as client:
+                return [tool.name for tool in await client.list_tools()]
+
+        return asyncio.run(ask())
+
+    return listed
+
+
+def _ensure_open(case: Path | None) -> None:
+    """Open an incident unless the world already has one.
+
+    Through the control surface, which is the only thing that can: the tokens
+    are minted there and no model may reach it.
+    """
+    import httpx2
+
+    base = os.getenv("SHIFT_CONTROL_URL", "http://world:8000").rstrip("/")
+    headers = {"authorization": f"Bearer {os.environ.get('SHIFT_CONTROL_TOKEN', '')}"}
+    if httpx2.get(f"{base}/health", timeout=10.0).json().get("incident"):
+        return
+    wanted = case or DEFAULT_CASE
+    answer = httpx2.post(
+        f"{base}/incident",
+        json={"case": str(_in_container(wanted))},
+        headers=headers,
+        timeout=30.0,
+    )
+    answer.raise_for_status()
+
+
+def _in_container(case: Path) -> Path:
+    """The case path as the world sees it: `./scenarios` is mounted at /app."""
+    parts = case.resolve().parts
+    return Path("/app", *parts[parts.index("scenarios") :]) if "scenarios" in parts else case
 
 
 def catalogue_of(case: Path) -> list[dict[str, Any]]:
@@ -107,6 +207,11 @@ def main(argv: list[str] | None = None) -> int:
     arguments = argv if argv is not None else sys.argv[1:]
     if arguments and arguments[0] == "lock":
         print(f"wrote {lock()}")
+        return 0
+    if arguments and arguments[0] == "seats":
+        case = Path(arguments[1]) if len(arguments) > 1 else None
+        for seat, tools in catalogues(case).items():
+            print(f"{seat:9s} {len(tools):3d}  {', '.join(tools[:4])}{' …' if tools else ''}")
         return 0
     serve()
     return 0

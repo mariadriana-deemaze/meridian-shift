@@ -83,7 +83,26 @@ The service:
 docker compose up                         # world, gateway, operator+UI, collector
 ```
 
-Then open <http://localhost:8501>, which is the only published port.
+Then open <http://localhost:8501>, the only published port.
+
+To read the gateway's per-seat tool listings by hand, add the overlay — it
+publishes `:8080` and changes nothing else (`compose.inspect.yaml` says why):
+
+```bash
+docker compose -f compose.yaml -f compose.inspect.yaml up -d
+docker compose exec gateway python -m shift.gateway seats
+```
+
+```
+lead        5  operations.correct_memory, operations.list_runbooks, …
+triage     34  deployments.get_deployment, monitoring.list_alerts, …
+resolver   38  deployments.restart_workload, operations.action_status, …
+baseline   51  monitoring.ack_alert, tickets.transition_issue, …
+```
+
+It opens an incident if the world has none, because each server accepts a token
+minted when one does — so an idle stack lists nothing for every seat, correctly
+and confusingly.
 
 Live runs cost money and are run by hand, never from a hook, a test or CI. The
 models are Anthropic by default, per seat: `claude-sonnet-5` for the Lead and
@@ -98,8 +117,10 @@ docker compose run --rm operator python -m shift.duty.run --shift scenarios/day-
 docker compose run --rm operator python -m shift.duty.run --shift scenarios/day-one --live --arm baseline
 ```
 
-> **Pending.** The commands above are the intended interface. They become real
-> as the milestones land.
+> **Pending:** `shift.duty.probe` and the `--live` runs. Everything above them
+> runs today — the offline suite, the offline shift, the four-service stack and
+> the overlay. A live run costs money and is never started by a hook, a test or
+> CI.
 
 ## Architecture
 
