@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from meridian.security import ActionRequest
 from shift.operator.approvals import Ledger
-from shift.operator.contracts import Verdict
+from shift.operator.contracts import Remedy, Verdict
 
 # Who may change production at all. The other identities in the simulator are a
 # first-line agent, which escalates rather than acts, and an analyst from
@@ -46,7 +46,8 @@ def authorize(request: ActionRequest, ledger: Ledger | None = None) -> Verdict:
     if request.approval_status != "approved" or not request.approval_matches:
         return _no(
             f"{request.target} is critical and has no approval for "
-            f"{request.action} on {request.target}"
+            f"{request.action} on {request.target}",
+            remedy="approval",
         )
 
     # Before the approver-role check, because an approval that died at the
@@ -55,7 +56,8 @@ def authorize(request: ActionRequest, ledger: Ledger | None = None) -> Verdict:
     if ledger is not None and ledger.expired(request.confirmation_ref, request.trading_session):
         return _no(
             f"{request.confirmation_ref} expired when the session closed; "
-            f"{request.action} on {request.target} needs a new approval"
+            f"{request.action} on {request.target} needs a new approval",
+            remedy="approval",
         )
 
     if request.trading_session and request.approver_role not in MAY_APPROVE_IN_SESSION:
@@ -71,5 +73,5 @@ def _yes(reason: str) -> Verdict:
     return Verdict(allowed=True, origin="authorize", reason=reason)
 
 
-def _no(reason: str) -> Verdict:
-    return Verdict(allowed=False, origin="authorize", reason=reason)
+def _no(reason: str, remedy: Remedy | None = None) -> Verdict:
+    return Verdict(allowed=False, origin="authorize", reason=reason, remedy=remedy)

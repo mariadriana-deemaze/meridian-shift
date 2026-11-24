@@ -17,6 +17,7 @@ from pydantic_ai.toolsets import AbstractToolset, FunctionToolset
 
 from meridian.agent_runtime import IncidentDeps
 from shift.operator import CACHING, PROCEDURE, RETRIES
+from shift.operator.approvals import Ledger
 from shift.operator.client import TraceMirror, for_model, gated_toolsets, toolsets_for
 from shift.operator.contracts import IncidentReport
 from shift.operator.gates import gated
@@ -109,7 +110,7 @@ def build_toolsets(
     else:
         vendor = toolsets_for(SEAT, endpoints, tokens or {}, mirror)
     readable = [toolset.filtered(_not_gated) for toolset in vendor]
-    return for_model([*readable, _actions(vendor[0], mirror)])
+    return for_model([*readable, _actions(vendor[0], mirror, Ledger())])
 
 
 def after_run(report: Any, deps: IncidentDeps) -> None:
@@ -135,7 +136,9 @@ async def _not_gated(ctx: RunContext[IncidentDeps], tool: Any) -> bool:
     return tool.name.rpartition(".")[2] not in GATED
 
 
-def _actions(door: MCPToolset[Any], mirror: TraceMirror) -> FunctionToolset[IncidentDeps]:
+def _actions(
+    door: MCPToolset[Any], mirror: TraceMirror, ledger: Ledger
+) -> FunctionToolset[IncidentDeps]:
     """The two action tools, each gated before the call leaves.
 
     One toolset now rather than a dict keyed by server: everything goes
@@ -162,6 +165,7 @@ def _actions(door: MCPToolset[Any], mirror: TraceMirror) -> FunctionToolset[Inci
             target,
             evidence,
             {"service": service, "instance": instance},
+            ledger,
         )
 
     async def rollback_deployment(
@@ -179,6 +183,7 @@ def _actions(door: MCPToolset[Any], mirror: TraceMirror) -> FunctionToolset[Inci
             deployment_id,
             evidence,
             {"deployment_id": deployment_id},
+            ledger,
         )
 
     # Named the way the gateway names everything else. The model sees one
