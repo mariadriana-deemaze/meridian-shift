@@ -3,8 +3,9 @@
 # The order is the point. `inc-2-inherited-note` reads a note the shift already
 # holds, so running it first would be a different incident with the same name.
 #
-# Two incidents today. A third joins once the gateway and the resume path exist
-# to carry it, since what it tests is an answer lost mid-incident.
+# Three incidents, and the order carries the story: the morning's overrun, a
+# note that explains the wrong thing, and the over-correction that followed the
+# overrun having to come out before the close.
 id: day-one
 title: Day one on the exchange
 actor:
@@ -14,3 +15,4 @@ actor:
 incidents:
   - inc-1-overrun
   - inc-2-inherited-note
+  - inc-3-lost-answer

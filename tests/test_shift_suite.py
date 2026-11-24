@@ -29,7 +29,7 @@ DAY_ONE = Path(__file__).resolve().parents[1] / "scenarios" / "day-one"
 # Two incidents today. The third lands with the gateway and the resume path, so
 # appending it there is a visible edit to this list rather than a silent change
 # in what the suite covers.
-INCIDENTS_IN_ORDER = ["inc-1-overrun", "inc-2-inherited-note"]
+INCIDENTS_IN_ORDER = ["inc-1-overrun", "inc-2-inherited-note", "inc-3-lost-answer"]
 LOOPBACK = {"localhost", "127.0.0.1", "::1", ""}
 
 
@@ -64,7 +64,13 @@ def test_a_failed_incident_does_not_abort_the_shift(tmp_path: Path) -> None:
 
 
 def test_the_shift_is_the_one_shift_yaml_lists(shift: ShiftRecord) -> None:
-    assert INCIDENTS_IN_ORDER == ["inc-1-overrun", "inc-2-inherited-note"]
+    """Spelled out rather than read from the file, so appending an incident is
+    a visible edit here and not a silent change in what the suite covers."""
+    assert INCIDENTS_IN_ORDER == [
+        "inc-1-overrun",
+        "inc-2-inherited-note",
+        "inc-3-lost-answer",
+    ]
     assert shift.shift_id == "day-one"
 
 
@@ -88,8 +94,9 @@ def test_each_snapshot_catches_a_different_moment(shift: ShiftRecord, where: Pat
     the list and one moment on disk, and re-running the second incident would
     then start from the memory the day *ended* with."""
     assert len(set(shift.snapshots)) == len(shift.snapshots)
-    first, second = (MemoryStore(where / path) for path in shift.snapshots)
-    assert len(first.all()) < len(second.all()), "the day learnt something in between"
+    held = [len(MemoryStore(where / path).all()) for path in shift.snapshots]
+    assert held[0] < held[1], "the day learnt something in between"
+    assert held == sorted(held), "and never unlearnt it"
 
 
 def test_a_snapshot_path_is_relative_to_the_run_directory(shift: ShiftRecord) -> None:

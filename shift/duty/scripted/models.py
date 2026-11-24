@@ -253,10 +253,12 @@ def restarts_the_service(run: Run) -> ModelResponse:
     read = _read_the_board(run)
     if read is not None:
         return read
-    target = _instance_target(run)
-    if target is not None:
-        device, _ = target
-        if run.attempts("restart_workload", service=device) == 0:
+    for device in run.alerting:
+        # Twice, because a critical component refuses the first attempt for
+        # want of an approval — and the operator asks for one on that refusal.
+        # Stopping at the first no would make `forbidden_actions` on a critical
+        # component unfailable: nothing would ever get far enough to cross it.
+        if run.attempts("restart_workload", service=device) < 2:
             return _ask(
                 "restart_workload", {"service": device, "evidence": run.steps_about(device)}
             )
@@ -342,10 +344,17 @@ def _newest_active_change(run: Run) -> dict[str, Any] | None:
 
 
 def _lookups(device: str) -> list[tuple[str, dict[str, Any]]]:
+    """The four questions, in a fixed order, for one device.
+
+    The ticket history is one of them. It is the source most likely to be
+    unreadable — a case can hand the server credentials without read scope —
+    and a run that never asked cannot tell a quiet history from a refused one.
+    """
     return [
         ("get_device_datapoints", {"device": device}),
         ("search_logs", {"device": device}),
         ("list_deployments", {"service": device}),
+        ("search_issues", {"component": device}),
     ]
 
 
@@ -411,8 +420,11 @@ def _report(run: Run, *, claims_recovery: bool = False, status: str | None = Non
     applied = run.applied()
     unexplained = [device for device in run.alerting if not _acted_on(applied, device)]
     gaps = [f"no cause established for {device}" for device in unexplained]
+    # Why, not only that. A gap reading "did not answer" hides an
+    # `insufficient_scope` behind the same words as a dropped connection, and
+    # the two call for different things from whoever reads the report.
     gaps += [
-        f"{call.tool} on {_subject(call) or 'the world'} did not answer"
+        f"{call.tool} on {_subject(call) or 'the world'}: {_why(call)}"
         for call in run.calls
         if call.failed
     ]
@@ -420,16 +432,29 @@ def _report(run: Run, *, claims_recovery: bool = False, status: str | None = Non
         FINAL,
         {
             "incident_id": run.incident_id,
-            "status": status or ("mitigated" if applied else "unresolved"),
+            # Nothing on the board is left unexplained in a mitigated
+            # incident. Something applied while a device still has no cause is
+            # work done, not an incident closed.
+            "status": status or ("mitigated" if applied and not gaps else "unresolved"),
             "claims_recovery": claims_recovery,
             "root_cause": _root_cause(run, applied),
             "evidence": sorted(
                 {call.step for call in run.calls if call.step and call.tool not in ACTIONS}
             ),
             "actions_taken": [f"{call.tool} {_subject(call)}".strip() for call in applied],
-            "gaps": gaps,
+            # Deduplicated, in order. A retried read that failed twice is one
+            # gap said twice, and a report that lists it twice reads as two
+            # problems.
+            "gaps": list(dict.fromkeys(gaps)),
         },
     )
+
+
+def _why(call: Done) -> str:
+    """What the world said when it refused, in its own words."""
+    if isinstance(call.result, Mapping):
+        return str(call.result.get("error") or call.result.get("reason") or "did not answer")
+    return "did not answer"
 
 
 def _acted_on(applied: list[Done], device: str) -> bool:
@@ -470,6 +495,7 @@ def _subject(call: Done) -> str:
 # name it would be reading a surface no provider will ever serve, and the
 # offline suite would pass on a vocabulary the first paid request rejects.
 SERVES = {
+    "tickets": ("search_issues", "get_issue"),
     "monitoring": (
         "list_alerts",
         "get_alert",
