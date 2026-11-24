@@ -107,16 +107,22 @@ VENDOR_WRITES = frozenset(
 ACTIONS = frozenset({f"{DEPLOYMENTS}.restart_workload", f"{DEPLOYMENTS}.rollback_deployment"})
 MEMORY = frozenset({f"{OPERATIONS}.recall_memory", f"{OPERATIONS}.correct_memory"})
 OUTBOUND = frozenset({f"{OPERATIONS}.send_message"})
-# `action_status` joins `operations` at a later commit. Naming it here is
-# harmless until then: a name in the set for a tool nothing serves permits
-# nothing, and the alternative is a seat table that is wrong for one commit.
 RESOLVER_OPERATIONS = frozenset({f"{OPERATIONS}.action_status", f"{OPERATIONS}.request_approval"})
 
+# Written procedure, and every seat has it. Not a vendor read: a runbook says
+# what the organisation does, not what the exchange is doing, so the Lead can
+# hold it and still know nothing about the incident it was not told. Procedure
+# one arm can reach and the other cannot would make the comparison a measure
+# of which prompt was more helpful.
+RUNBOOKS = frozenset({f"{OPERATIONS}.list_runbooks", f"{OPERATIONS}.read_runbook"})
+
 SEAT_TOOLS: dict[str, frozenset[str]] = {
-    "lead": MEMORY | OUTBOUND,
-    "triage": VENDOR_READS,
-    "resolver": ACTIONS | VENDOR_READS | RESOLVER_OPERATIONS,
-    BASELINE: VENDOR_READS | VENDOR_WRITES | ACTIONS | MEMORY | OUTBOUND | RESOLVER_OPERATIONS,
+    "lead": MEMORY | OUTBOUND | RUNBOOKS,
+    "triage": VENDOR_READS | RUNBOOKS,
+    "resolver": ACTIONS | VENDOR_READS | RESOLVER_OPERATIONS | RUNBOOKS,
+    BASELINE: (
+        VENDOR_READS | VENDOR_WRITES | ACTIONS | MEMORY | OUTBOUND | RESOLVER_OPERATIONS | RUNBOOKS
+    ),
 }
 
 

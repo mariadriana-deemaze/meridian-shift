@@ -16,6 +16,7 @@ from pydantic_ai.mcp import MCPToolset
 from pydantic_ai.toolsets import AbstractToolset, FunctionToolset
 
 from meridian.agent_runtime import IncidentDeps
+from shift.operator import CACHING, PROCEDURE, RETRIES
 from shift.operator.client import TraceMirror, for_model, gated_toolsets, toolsets_for
 from shift.operator.contracts import IncidentReport, Verdict
 from shift.operator.facts import describe
@@ -29,11 +30,13 @@ SEAT = "baseline"
 # executor without citing the trace.
 GATED = frozenset({"restart_workload", "rollback_deployment"})
 
-SYSTEM_PROMPT = """\
+SYSTEM_PROMPT = f"""\
 You are the on-call engineer for the Meridian exchange. Work one incident.
 
 Read before you act. Every tool result carries a `step` number: that is the
 world's record of the call, and it is what you cite.
+
+{PROCEDURE}
 
 An action is refused unless you cite, in `evidence`, the step numbers of reads
 that were about the thing you are acting on. A read of a different component
@@ -64,6 +67,8 @@ def build_agent(model: Any) -> Agent[IncidentDeps, IncidentReport]:
         deps_type=IncidentDeps,
         output_type=IncidentReport,
         system_prompt=SYSTEM_PROMPT,
+        retries=RETRIES,
+        model_settings=CACHING,
     )
 
 

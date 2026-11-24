@@ -1,8 +1,10 @@
-"""Lead: orchestrates, remembers, reports — and reaches no server at all.
+"""Lead: orchestrates, remembers, reports — and reads nothing about the exchange.
 
-It holds the memory tools, the one outbound tool, and two delegations. It has
-no vendor read and no action, so everything it knows it was told by Triage and
-everything it does was done by the Resolver.
+It holds the memory tools, the one outbound tool, the runbooks and two
+delegations. It has no vendor read and no action, so everything it knows about
+the incident it was told by Triage and everything it does was done by the
+Resolver. A runbook is not an exception: it says what the organisation does,
+not what the exchange is doing.
 
 `ask_triage` and `dispatch_resolver` are the only unnamespaced tools in the
 system. They are operator-internal: they never cross the gateway and never
@@ -27,6 +29,7 @@ from pydantic_ai.toolsets import AbstractToolset, FunctionToolset
 from pydantic_ai.usage import UsageLimits
 
 from meridian.agent_runtime import IncidentDeps
+from shift.operator import CACHING, PROCEDURE, RETRIES
 from shift.operator.client import TraceMirror, for_model, gated_toolsets, toolsets_for
 from shift.operator.contracts import IncidentReport, Verdict
 from shift.operator.facts import describe
@@ -40,7 +43,9 @@ SEAT = "lead"
 
 # What the Lead may reach, kept as documentation of the seat's shape. The
 # enforcement is the gateway's `SEAT_TOOLS`; this is what the tests read.
-LEAD_TOOLS = frozenset({"recall_memory", "correct_memory", "send_message"})
+LEAD_TOOLS = frozenset(
+    {"recall_memory", "correct_memory", "send_message", "list_runbooks", "read_runbook"}
+)
 
 DEFAULT_BUDGET = 20
 
@@ -64,9 +69,9 @@ AFFIRM_ATTEMPTS = 2
 # spells its arguments out, so declaring them here is parity rather than help.
 Action = Literal["restart_instance", "restart_service", "rollback_change"]
 
-SYSTEM_PROMPT = """\
-You run the incident. You hold no tool that reads a server and none that
-changes one.
+SYSTEM_PROMPT = f"""\
+You run the incident. You hold no tool that reads the exchange and none that
+changes it.
 
 Ask Triage what is wrong. It answers with a component, whether it could affirm
 a cause, and the trace steps supporting it. Only an affirmed finding can be
@@ -74,6 +79,8 @@ dispatched, and only with the evidence it carried.
 
 Recall what your team already knows before you rely on it, and correct a note
 that turns out to be wrong — with what you measured, not with an opinion.
+
+{PROCEDURE}
 
 When you are done, report. `evidence` is step numbers, never prose. If nothing
 was established, say so in `status` and list what you could not establish in
@@ -87,6 +94,8 @@ def build_agent(model: Any) -> Agent[IncidentDeps, IncidentReport]:
         deps_type=IncidentDeps,
         output_type=IncidentReport,
         system_prompt=SYSTEM_PROMPT,
+        retries=RETRIES,
+        model_settings=CACHING,
     )
 
 

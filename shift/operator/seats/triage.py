@@ -18,6 +18,7 @@ from pydantic_ai import Agent
 from pydantic_ai.toolsets import AbstractToolset
 
 from meridian.agent_runtime import IncidentDeps
+from shift.operator import CACHING, RETRIES
 from shift.operator.client import TraceMirror, for_model, gated_toolsets, toolsets_for
 from shift.world.servers import build_local_servers
 
@@ -73,7 +74,14 @@ class Finding(BaseModel):
 
 
 def build_agent(model: Any) -> Agent[IncidentDeps, Finding]:
-    return Agent(model, deps_type=IncidentDeps, output_type=Finding, system_prompt=SYSTEM_PROMPT)
+    return Agent(
+        model,
+        deps_type=IncidentDeps,
+        output_type=Finding,
+        system_prompt=SYSTEM_PROMPT,
+        retries=RETRIES,
+        model_settings=CACHING,
+    )
 
 
 def toolsets(

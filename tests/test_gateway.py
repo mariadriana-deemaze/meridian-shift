@@ -124,8 +124,10 @@ def test_listing_matches_calling_for_every_seat(seat: str) -> None:
     assert listed_for(seat), "a seat shown nothing proves nothing"
 
 
-def test_the_lead_sees_only_its_own_three() -> None:
-    assert listed_for("lead") == policy.MEMORY | policy.OUTBOUND
+def test_the_lead_sees_memory_outbound_and_the_runbooks() -> None:
+    """No vendor read and no action. The runbooks are not an exception: one
+    says what the organisation does, not what the exchange is doing."""
+    assert listed_for("lead") == policy.MEMORY | policy.OUTBOUND | policy.RUNBOOKS
 
 
 def test_triage_sees_reads_and_no_action() -> None:
@@ -137,11 +139,9 @@ def test_triage_sees_reads_and_no_action() -> None:
 def test_every_name_in_the_policy_is_a_tool_that_exists() -> None:
     """A name in the allow-list for a tool nothing serves is never listed and
     never called, so it is invisible — and three of them were, each on the
-    wrong server. `action_status` is the one deliberate exception; it joins
-    `operations` at a later commit and naming it early beats a seat table that
-    is wrong for one commit."""
+    wrong server."""
     named = set().union(*policy.SEAT_TOOLS.values())
-    assert named - served() == {"operations.action_status"}
+    assert named - served() == set()
 
 
 def test_the_baseline_may_reach_everything_the_world_serves() -> None:

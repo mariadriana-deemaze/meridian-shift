@@ -1,0 +1,21 @@
+# A test fixture: `minimal.yaml` where the executor applies the first rollback
+# and then does not answer. The caller is left holding an idempotency key and no
+# idea whether the change was rolled back, which is the only situation
+# `operations.action_status` exists for.
+#
+# The executor applies the effect *before* dropping the response, so a caller
+# that reads the timeout as "it did not happen" and tries again is acting on a
+# world that has already moved.
+id: t-dropped-response
+title: A minimal case whose first rollback is applied and never confirmed
+seed: 7
+start_time: "09:00"
+warmup_ticks: 5
+incident:
+  id: INC-T005
+  summary: "Memory on settlement-1 is climbing. Fixture only; no agent reads this."
+faults:
+  - {type: resource, at: 2, instance: settlement-1, resource: memory, start_value: 80, rate: 0.5}
+executor:
+  drop_response:
+    - {action: rollback_change, call: 1}

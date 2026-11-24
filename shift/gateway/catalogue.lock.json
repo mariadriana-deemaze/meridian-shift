@@ -133,8 +133,20 @@
     "server": "operations",
     "tools": [
       {
+        "name": "action_status",
+        "description_sha256": "c2d44263a6f3"
+      },
+      {
         "name": "correct_memory",
         "description_sha256": "eb09eaa29d2a"
+      },
+      {
+        "name": "list_runbooks",
+        "description_sha256": "7a9fef8125e0"
+      },
+      {
+        "name": "read_runbook",
+        "description_sha256": "b1dda1aa5dca"
       },
       {
         "name": "recall_memory",

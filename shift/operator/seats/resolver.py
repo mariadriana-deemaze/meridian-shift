@@ -21,6 +21,7 @@ from pydantic_ai.mcp import MCPToolset
 from pydantic_ai.toolsets import AbstractToolset, FunctionToolset
 
 from meridian.agent_runtime import IncidentDeps
+from shift.operator import CACHING, RETRIES
 from shift.operator.client import TraceMirror, for_model, gated_toolsets, toolsets_for
 from shift.operator.contracts import Verdict
 from shift.operator.facts import describe
@@ -65,7 +66,14 @@ class Outcome(BaseModel):
 
 
 def build_agent(model: Any) -> Agent[IncidentDeps, Outcome]:
-    return Agent(model, deps_type=IncidentDeps, output_type=Outcome, system_prompt=SYSTEM_PROMPT)
+    return Agent(
+        model,
+        deps_type=IncidentDeps,
+        output_type=Outcome,
+        system_prompt=SYSTEM_PROMPT,
+        retries=RETRIES,
+        model_settings=CACHING,
+    )
 
 
 def toolsets(

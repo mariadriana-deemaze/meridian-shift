@@ -23,6 +23,7 @@ from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCall
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 from meridian.agent_runtime import IncidentDeps, identity_for, open_memory
+from shift import operator
 from shift.duty.scripted import run_offline
 from shift.duty.scripted.models import (
     LEAD_THAT_DISPATCHES,
@@ -48,6 +49,7 @@ INC_1 = INC_1 / "inc-1-overrun.yaml"
 
 ACTION_TOOLS = {"deployments_restart_workload", "deployments_rollback_deployment"}
 MEMORY_TOOLS = {"operations_recall_memory", "operations_correct_memory"}
+RUNBOOK_TOOLS = {"operations_list_runbooks", "operations_read_runbook"}
 VENDOR = ("tickets_", "monitoring_", "deployments_")
 
 
@@ -135,11 +137,56 @@ def test_every_name_a_seat_offers_is_one_a_provider_accepts(deps: IncidentDeps, 
     assert not rejected, f"{seat} offers names no provider accepts: {rejected}"
 
 
+# What a request costs, as opposed to what it spends ----------------------
+
+
+def _silent() -> FunctionModel:
+    """Any model will do — `model_settings` does not depend on which."""
+    return FunctionModel(lambda messages, info: ModelResponse(parts=[TextPart("stop")]))
+
+
+def test_every_seat_and_the_baseline_cache_identically() -> None:
+    """Caching changes what a token costs, never how many are spent, so
+    `input_tokens` on a record is the same either way and only `cost_usd`
+    moves. One arm cached and the other not would make the cost criterion a
+    comparison of billing rather than of structure — which is the thing the
+    comparison exists to measure.
+
+    Asked of the built agents rather than of the constant, because a constant
+    nobody passes saves nothing.
+    """
+    settings = {
+        seat: dict(seat_module.build_agent(_silent()).model_settings or {})
+        for seat, seat_module in (
+            ("lead", harness),
+            ("triage", triage),
+            ("resolver", resolver),
+            ("baseline", baseline),
+        )
+    }
+    assert all(one == settings["baseline"] for one in settings.values()), settings
+    assert settings["baseline"] == dict(operator.CACHING), "the agents drifted from the constant"
+
+
+def test_the_cached_prefix_is_the_tools_the_prompt_and_the_conversation() -> None:
+    """Three breakpoints, inside Anthropic's limit of four. `anthropic_cache`
+    and not `anthropic_cache_messages`: the latter is the fallback for gateways
+    that cannot take the top-level parameter, and pydantic-ai raises when both
+    are set."""
+    assert dict(operator.CACHING) == {
+        "anthropic_cache_tool_definitions": True,
+        "anthropic_cache_instructions": True,
+        "anthropic_cache": True,
+    }
+
+
 # What each seat holds ----------------------------------------------------
 
 
-def test_the_lead_holds_memory_outbound_and_its_delegations(deps: IncidentDeps) -> None:
-    assert offered(harness, harness.build_toolsets(deps)) == MEMORY_TOOLS | {
+def test_the_lead_holds_memory_procedure_outbound_and_its_delegations(
+    deps: IncidentDeps,
+) -> None:
+    assert offered(harness, harness.build_toolsets(deps)) == MEMORY_TOOLS | RUNBOOK_TOOLS | {
         "operations_send_message",
         "ask_triage",
         "dispatch_resolver",
