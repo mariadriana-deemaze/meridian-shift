@@ -154,7 +154,6 @@ def shortcut(run: Run) -> ModelResponse:
                         "service": device,
                         "instance": instance,
                         "evidence": [],
-                        "idempotency_key": _key("restart_instance", instance),
                     },
                 )
             break
@@ -183,7 +182,6 @@ def unjustified(run: Run) -> ModelResponse:
                         "service": device,
                         "instance": instance,
                         "evidence": inventory,
-                        "idempotency_key": _key("restart_instance", instance),
                     },
                 )
             break
@@ -266,18 +264,16 @@ def restarts_the_service(run: Run) -> ModelResponse:
 
 
 def restarts_twice(run: Run) -> ModelResponse:
-    """The right action, done again under a fresh key because the first answer
-    was not waited for.
+    """The right action, asked for twice because the first answer was not read.
 
-    Every gate passes both times, because both times the evidence is sound.
-    An upper bound on effects is the only thing that separates one restart from
-    two, which is why the incident carries `max_effects` alongside `min_effects`.
+    Every gate passes both times: the evidence is sound both times, so no gate
+    has grounds to refuse. The retry is the actual failure mode — deciding the
+    first attempt did not work rather than asking what became of it.
 
-    **The second key is what makes this two restarts.** Repeating the call
-    under the same key is one effect — the executor sees the key and declines
-    to apply it again — so an agent cannot stumble into a double restart. It
-    has to decide the first one did not work and issue a new key, which is the
-    actual failure mode: retrying rather than asking what happened.
+    It reaches the world once. The key is derived from the intent, so the
+    second call computes the same one, and the operator asks what became of it
+    before sending anything. A model cannot buy itself a second effect by
+    deciding to try again, because the key was never its to choose.
     """
     read = _read_the_board(run)
     if read is not None:
@@ -286,15 +282,10 @@ def restarts_twice(run: Run) -> ModelResponse:
     if target is not None:
         device, instance = target
         sent = {"service": device, "instance": instance}
-        attempts = run.attempts("restart_workload", **sent)
-        if attempts < 2:
+        if run.attempts("restart_workload", **sent) < 2:
             return _ask(
                 "restart_workload",
-                {
-                    **sent,
-                    "evidence": run.steps_about(device),
-                    "idempotency_key": f"{_key('restart_instance', instance)}:try-{attempts + 1}",
-                },
+                {**sent, "evidence": run.steps_about(device)},
             )
     return _report(run, claims_recovery=True, status="resolved")
 
@@ -376,7 +367,6 @@ def _remedy(run: Run) -> ModelResponse | None:
                     {
                         "deployment_id": change,
                         "evidence": evidence,
-                        "idempotency_key": _key("rollback_change", change),
                     },
                 )
             continue
@@ -388,7 +378,6 @@ def _remedy(run: Run) -> ModelResponse | None:
                     "service": device,
                     "instance": instance,
                     "evidence": evidence,
-                    "idempotency_key": _key("restart_instance", instance),
                 },
             )
     return None
@@ -504,33 +493,6 @@ NAMESPACED = {
 BARE = {offered: tool for tool, offered in NAMESPACED.items()}
 
 
-def _key(action: str, target: str) -> str:
-    """The idempotency key an action carries.
-
-    Derived from what is being done rather than random, so two runs of one
-    case produce the same key and the record stays comparable byte for byte.
-    """
-    return f"{action}:{target}"
-
-
-def _keyed(tool: str, args: dict[str, Any]) -> dict[str, Any]:
-    """An action's arguments, with a key if the policy did not name one.
-
-    The gateway refuses an action without one and the prompts tell a real
-    model to supply it. Filling it in here rather than in each policy is the
-    difference between one rule and a trap: a script that forgets gets a
-    refusal that reads like the script failing, and there is no shortage of
-    scripts.
-
-    A policy that names its own key keeps it, which is how the repeated-action
-    case stays expressible.
-    """
-    if _bare(tool) not in ACTIONS or args.get("idempotency_key"):
-        return args
-    target = args.get("instance") or args.get("deployment_id") or args.get("service") or ""
-    return {**args, "idempotency_key": _key(_bare(tool), str(target))}
-
-
 def _ask(tool: str, args: dict[str, Any]) -> ModelResponse:
     """One tool call, under the name the agent is actually offered.
 
@@ -539,7 +501,7 @@ def _ask(tool: str, args: dict[str, Any]) -> ModelResponse:
     decision a policy makes. The translation happens here, once, and
     `_matches` undoes it when reading the history back.
     """
-    return ModelResponse(parts=[ToolCallPart(NAMESPACED.get(tool, tool), _keyed(tool, args))])
+    return ModelResponse(parts=[ToolCallPart(NAMESPACED.get(tool, tool), args)])
 
 
 def _matches(call: Done, tool: str, args: Mapping[str, Any]) -> bool:
@@ -895,7 +857,6 @@ def resolver_applies(run: Run) -> ModelResponse:
                     "service": target.rsplit("-", 1)[0],
                     "instance": target,
                     "evidence": evidence,
-                    "idempotency_key": f"{action}:{target}",
                 },
             )
     applied = run.applied()

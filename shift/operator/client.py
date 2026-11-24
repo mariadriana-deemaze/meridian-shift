@@ -108,6 +108,38 @@ class TraceMirror:
         """Every mirrored call, in step order — the shape the trace is compared in."""
         return sorted((call.step, call.tool) for call in self.calls)
 
+    @classmethod
+    def rebuilt(cls, trace: list[dict[str, Any]]) -> TraceMirror:
+        """A mirror for an operator that lost its own, from the world's trace.
+
+        The one thing a restarted operator cannot recompute. Keys and effects
+        it can ask about; evidence it cannot, because `justified` reads step
+        numbers from here and a fresh mirror holds none — so the resumed arm's
+        first action is refused for citing reads that really happened.
+
+        A failed call stays failed. `evaluate` counts a read only when it did
+        not error, so offering one here would have the arm cite a step its own
+        scorer refuses, whichever side of the restart the read was on.
+
+        The answer is carried over too. `justified` reads a call's subject out
+        of it when the arguments do not name one, so a mirror rebuilt without
+        it gates a resumed incident more strictly than a fresh one — the same
+        read, cited the same way, refused only because of a restart.
+        """
+        mirror = cls()
+        for call in trace:
+            answered = call.get("result")
+            mirror.calls.append(
+                MirroredCall(
+                    step=int(call["step"]),
+                    tool=str(call["tool"]),
+                    args=dict(call.get("args") or {}),
+                    failed=call.get("error") is not None,
+                    result=answered if isinstance(answered, dict) else None,
+                )
+            )
+        return mirror
+
 
 def toolsets_for(
     seat: str,

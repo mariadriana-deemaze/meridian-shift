@@ -346,15 +346,25 @@ it cannot fail from network, spend or a rate limit. It draws a single-seat
 baseline run as well as a three-seat one, which matters because the baseline is
 otherwise invisible exactly when it is being compared.
 
-The interruption is worth watching live:
+The interruption is worth watching live. Work an incident in its own container,
+stop it part-way, and hand back nothing but its id:
 
 ```bash
-docker compose restart operator           # mid-incident
+docker compose up -d
+docker compose run --rm operator python -m shift.duty.run --incident inc-1-overrun --arm baseline
+# stop it part-way, then:
+docker compose run --rm operator python -m shift.duty.run --resume inc-1-overrun --arm baseline
 ```
 
-The world keeps the state, the action log and the trace, so the operator comes
-back holding nothing and has to re-establish the effects already produced and
-the permissions, one of which has expired by then.
+The id is the case's, because that is what the world keys an open incident by. A
+scripted run finishes in under a second, so stopping one part-way wants a live
+run; the resume is the same either way, and it works against any incident the
+world still holds. The resumed run starts with no memory of the first: the world
+kept the state, the action log and the trace, so the operator rebuilds its
+evidence from the world's trace and has to re-establish the effects already
+produced and the permissions it was granted. An action it already applied is not
+applied twice, because the idempotency key is computed from the intent and comes
+out the same in the second process.
 
 > **Pending.** Screenshots and a recorded replay land with the third milestone.
 

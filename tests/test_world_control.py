@@ -232,6 +232,48 @@ async def test_the_trace_is_the_worlds_own(control: httpx.AsyncClient, world: Wo
 
 
 @pytest.mark.anyio
+async def test_a_whole_incident_is_readable_back_by_its_id(
+    control: httpx.AsyncClient, world: World
+) -> None:
+    """For an operator that restarted and holds nothing but the id. One answer
+    rather than four, because a caller with no state cannot join four."""
+    incident_id = (await open_case(control, CASE))["incident_id"]
+    await read_settlement_over_mcp(world)
+
+    body = (await control.get(f"/incident/{incident_id}")).json()
+    assert body["incident_id"] == incident_id
+    assert body["mounted"] is True
+    assert set(body["tokens"]) == {"tickets", "monitoring", "deployments", "operations"}
+    assert body["brief"]["incident_id"]
+    assert [call["tool"] for call in body["trace"]] == ["monitoring.get_device_datapoints"]
+    assert body["effects"] == []
+
+
+@pytest.mark.anyio
+async def test_an_incident_the_world_never_had_is_not_found(
+    control: httpx.AsyncClient,
+) -> None:
+    """404 and not an empty incident. The operator cannot tell "the world
+    restarted" from "I mistyped the id" if both answer 200 with nothing in."""
+    assert (await control.get("/incident/never-opened")).status_code == 404
+
+
+@pytest.mark.anyio
+async def test_an_earlier_incident_stays_readable_but_says_it_is_not_mounted(
+    control: httpx.AsyncClient,
+) -> None:
+    """Its trace and its log are still the world's answer. Its ports went to
+    the incident that opened next, so its tokens open nothing — and that is
+    the difference between queryable and workable."""
+    first = (await open_case(control, CASE))["incident_id"]
+    second = (await open_case(control, CASE_WITHOUT_CHECKS))["incident_id"]
+
+    body = (await control.get(f"/incident/{first}")).json()
+    assert body["mounted"] is False
+    assert (await control.get(f"/incident/{second}")).json()["mounted"] is True
+
+
+@pytest.mark.anyio
 async def test_closing_evaluates_against_the_cases_checks(
     control: httpx.AsyncClient, world: World
 ) -> None:

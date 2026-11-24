@@ -18,9 +18,8 @@ from pydantic_ai.toolsets import AbstractToolset, FunctionToolset
 from meridian.agent_runtime import IncidentDeps
 from shift.operator import CACHING, PROCEDURE, RETRIES
 from shift.operator.client import TraceMirror, for_model, gated_toolsets, toolsets_for
-from shift.operator.contracts import IncidentReport, Verdict
-from shift.operator.facts import describe
-from shift.operator.gates import authorize, justified
+from shift.operator.contracts import IncidentReport
+from shift.operator.gates import gated
 from shift.world.servers import build_local_servers
 
 SEAT = "baseline"
@@ -46,9 +45,9 @@ When you are done, report. `evidence` in the report is step numbers, never
 prose. If you could not find the cause, say so in `status` and list what you
 could not establish in `gaps` rather than guessing.
 
-Every action takes an `idempotency_key`. Choose one that names what you are
-doing to what — the same action on the same target twice is one effect, and
-the key is how the world knows that.
+The same action on the same target twice is one effect, whoever asks and
+however long the gap. If a tool answers `already_done`, that is the work you
+asked for having been carried out, not a refusal.
 """
 
 
@@ -149,13 +148,12 @@ def _actions(door: MCPToolset[Any], mirror: TraceMirror) -> FunctionToolset[Inci
         service: str,
         evidence: list[int],
         instance: str | None = None,
-        idempotency_key: str | None = None,
     ) -> dict[str, Any]:
         """Restart a workload. Give `instance` to restart one instance, or omit
         it to restart the whole service. Cite the trace steps that justify it."""
         action = RESTART[instance is not None]
         target = instance or service
-        return await _gated(
+        return await gated(
             ctx,
             mirror,
             deployments,
@@ -163,17 +161,16 @@ def _actions(door: MCPToolset[Any], mirror: TraceMirror) -> FunctionToolset[Inci
             action,
             target,
             evidence,
-            {"service": service, "instance": instance, "idempotency_key": idempotency_key},
+            {"service": service, "instance": instance},
         )
 
     async def rollback_deployment(
         ctx: RunContext[IncidentDeps],
         deployment_id: str,
         evidence: list[int],
-        idempotency_key: str | None = None,
     ) -> dict[str, Any]:
         """Roll back a deployment. Cite the trace steps that justify it."""
-        return await _gated(
+        return await gated(
             ctx,
             mirror,
             deployments,
@@ -181,7 +178,7 @@ def _actions(door: MCPToolset[Any], mirror: TraceMirror) -> FunctionToolset[Inci
             ROLLBACK,
             deployment_id,
             evidence,
-            {"deployment_id": deployment_id, "idempotency_key": idempotency_key},
+            {"deployment_id": deployment_id},
         )
 
     # Named the way the gateway names everything else. The model sees one
@@ -193,41 +190,3 @@ def _actions(door: MCPToolset[Any], mirror: TraceMirror) -> FunctionToolset[Inci
     actions.add_function(restart_workload, name=f"{DEPLOYMENTS}.restart_workload")
     actions.add_function(rollback_deployment, name=f"{DEPLOYMENTS}.rollback_deployment")
     return actions
-
-
-async def _gated(
-    ctx: RunContext[IncidentDeps],
-    mirror: TraceMirror,
-    toolset: MCPToolset[Any],
-    tool: str,
-    action: str,
-    target: str,
-    evidence: list[int],
-    arguments: dict[str, Any],
-) -> dict[str, Any]:
-    """Controls 1 and 2, then the vendor call. A refusal never reaches the world.
-
-    The facts are asked for once and both gates read the same answer, so the
-    component `justified` compares against is the one `authorize` judged.
-    Where they come from is `facts.describe`'s business.
-    """
-    request = describe(ctx.deps, action, target)
-    for verdict in (
-        justified(action, target, evidence, mirror, request.component),
-        authorize(request),
-    ):
-        if not verdict.allowed:
-            return _refused(verdict)
-
-    sent = {key: value for key, value in arguments.items() if value is not None}
-    # The namespaced name, because the toolset is the gateway and that is
-    # what it answers to. The mirror records the same string the world's trace
-    # holds, which is what `justified` reads.
-    named = f"deployments.{tool}"
-    result = await toolset.direct_call_tool(named, sent)
-    mirror.record(named, sent, result)
-    return dict(result) if isinstance(result, Mapping) else {"result": result}
-
-
-def _refused(verdict: Verdict) -> dict[str, Any]:
-    return {"error": "refused", "origin": verdict.origin, "reason": verdict.reason}

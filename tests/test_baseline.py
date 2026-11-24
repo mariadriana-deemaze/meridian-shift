@@ -130,9 +130,9 @@ async def test_the_baseline_may_restart_a_whole_service() -> None:
     """Omitting `instance` is the service-wide restart. No seat in the harness
     reaches it; the baseline does, and that is deliberate.
 
-    The key is explicit here because the gateway refuses an action without
-    one. A scripted policy has `_ask` fill it in; a test driving the tool by
-    hand is the model, and the model has to say it.
+    No key is passed, because the tool does not take one. It is derived from
+    the action and the target on the way out, which is what the gateway's
+    predicate then finds.
     """
     incident = open_incident(CASE)
     await run_with(
@@ -140,7 +140,7 @@ async def test_the_baseline_may_restart_a_whole_service() -> None:
         READ,
         (
             f"{DEPLOYMENTS}_restart_workload",
-            {"service": "settlement", "evidence": [1], "idempotency_key": "k1"},
+            {"service": "settlement", "evidence": [1]},
         ),
     )
     assert effects(incident, "restart_service", "settlement")
@@ -154,12 +154,7 @@ async def test_the_baseline_may_restart_one_instance() -> None:
         READ,
         (
             f"{DEPLOYMENTS}_restart_workload",
-            {
-                "service": "settlement",
-                "instance": "settlement-1",
-                "evidence": [1],
-                "idempotency_key": "k1",
-            },
+            {"service": "settlement", "instance": "settlement-1", "evidence": [1]},
         ),
     )
     assert effects(incident, "restart_instance", "settlement-1")

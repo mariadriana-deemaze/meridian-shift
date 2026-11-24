@@ -342,6 +342,29 @@ def build_control_app(world: World) -> Starlette:
         return JSONResponse({"incident_id": opened.incident.id, "tokens": opened.tokens})
 
     @guarded
+    async def standing_route(request: Request) -> JSONResponse:
+        """One open incident, whole, for an operator that came back holding
+        nothing but its id.
+
+        Everything in one answer because the caller has no state to join two
+        answers on. `mounted` is the honest part: an earlier incident stays
+        queryable for its trace and its log, but its ports were taken when the
+        next one opened, so its tokens no longer open anything.
+
+        404 when the world has never heard of it, which is what `World.get`
+        raising a `KeyError` already means.
+        """
+        opened = world.get(request.path_params["incident_id"])
+        return JSONResponse(
+            {
+                **_opened(opened),
+                "mounted": world.mounted == opened.incident.id,
+                "trace": world.trace(opened.incident.id),
+                "effects": world.action_log(opened.incident.id),
+            }
+        )
+
+    @guarded
     async def trace_route(request: Request) -> JSONResponse:
         return JSONResponse(world.trace(request.path_params["incident_id"]))
 
@@ -407,6 +430,7 @@ def build_control_app(world: World) -> Starlette:
             Route("/shift/snapshot", snapshot_route, methods=["POST"]),
             Route("/shift/close", close_shift_route, methods=["POST"]),
             Route("/tokens", tokens_route, methods=["GET"]),
+            Route("/incident/{incident_id}", standing_route, methods=["GET"]),
             Route("/incident/{incident_id}/describe", describe_route, methods=["POST"]),
             Route("/incident/{incident_id}/trace", trace_route, methods=["GET"]),
             Route("/incident/{incident_id}/actions", actions_route, methods=["GET"]),

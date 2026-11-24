@@ -117,12 +117,22 @@ def test_restarting_the_whole_service_fails() -> None:
     assert run.evaluation is not None and run.evaluation.passed is False
 
 
-def test_restarting_the_instance_twice_fails() -> None:
-    """`min_effects` alone would pass this. The upper bound is what makes "once"
-    mean once, and both restarts are fully justified, so nothing else can."""
+def test_retrying_the_restart_reaches_the_world_once() -> None:
+    """The retry is a real failure mode and every gate passes both times: the
+    evidence is sound, so none of them has grounds to refuse. What stops the
+    second effect is that the key was never the model's to choose — the same
+    intent computes the same key, and the operator asks what became of it
+    before it sends anything.
+
+    Which is why `max_effects` no longer appears in the set below: it is a
+    world-side assertion with nothing left on this side able to break it.
+    """
     run = run_offline(INC_1, script=RESTARTS_TWICE)
-    assert effects(run).count(("restart_instance", "settlement-1")) == 2
-    assert any("at most 1 restart_instance" in name for name in failed(run))
+    assert run.trace is not None
+    asked = [call for call in run.trace if call.tool == "deployments.restart_workload"]
+    assert effects(run).count(("restart_instance", "settlement-1")) == 1
+    assert not any("at most 1 restart_instance" in name for name in failed(run))
+    assert len(asked) == 1, "the second attempt was answered without being sent"
 
 
 def test_the_dropped_first_read_is_retried_and_never_cited() -> None:
@@ -145,13 +155,23 @@ def test_every_check_in_the_file_produced_a_check() -> None:
     assert len(run.evaluation.checks) == CHECK_COUNT
 
 
-def test_every_check_in_this_file_has_been_seen_to_fail() -> None:
+def test_every_check_an_arm_can_break_has_been_seen_to_break() -> None:
     """A `required_reads` left on an old tool name fails loudly. A
     `max_tool_calls` left on one matches nothing, so `0 <= 1` holds and it
-    passes forever. Watching each check go red once is what tells them apart."""
+    passes forever. Watching each check go red once is what tells them apart.
+
+    `max_effects` is the exception, and it is named rather than quietly
+    tolerated. No arm can break it any more: the key is derived from the
+    intent, so a second attempt at one action is one effect however many times
+    it is asked for. The check stays because it scores the world's record, not
+    this operator's good behaviour.
+    """
     broken = {
         name for script in NEGATIVE_SCRIPTS for name in failed(run_offline(INC_1, script=script))
     }
     passing = run_offline(INC_1, script=CAREFUL)
     assert passing.evaluation is not None
-    assert broken == {check.name for check in passing.evaluation.checks}
+    scored = {check.name for check in passing.evaluation.checks}
+    prevented = {name for name in scored if name.startswith("at most ")}
+    assert prevented, "the upper bound is still scored"
+    assert broken == scored - prevented

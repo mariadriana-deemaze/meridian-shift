@@ -273,8 +273,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"{day.shift_id} {day.arm}: {len(day.incidents)} incident(s)")
         return 0 if day.passed else 1
 
-    case = CASES / f"{arguments.incident}.yaml"
-    if not case.is_file():
+    case = CASES / f"{arguments.incident}.yaml" if arguments.incident else None
+    if case is not None and not case.is_file():
         raise SystemExit(f"No case named {arguments.incident!r} in {CASES}")
 
     # `--live` says what drives the arm. The environment says where the world
@@ -291,6 +291,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         model = CAREFUL
 
     endpoints = endpoints_for()
+    if arguments.resume:
+        # Only remote. In one process there is nothing to resume: the world
+        # and the operator died together, and an incident that outlived
+        # neither of them is not the situation this answers.
+        if not endpoints:
+            raise SystemExit("--resume needs a world to re-attach to; set SHIFT_GATEWAY_URL")
+        record = resume(arguments.resume, arm=arguments.arm, model=model, endpoints=endpoints)
+        written = _write(record, arguments.out)
+        print(f"{record.incident_id} {record.arm}: resumed, {_verdict(record)} -> {written}")
+        return 0
+
+    assert case is not None
     if endpoints:
         record = run_remote(case, arm=arguments.arm, model=model, endpoints=endpoints)
     else:
@@ -398,31 +410,41 @@ def run_remote(case: Path, *, arm: Arm, model: Any, endpoints: dict[str, str]) -
         body = opened.json()
         incident_id, tokens = body["incident_id"], body["tokens"]
 
-        # The gates run operator-side in both topologies, same code. Only
-        # the facts come from elsewhere, there being no simulator on this side
-        # to read them off.
-        def ask_the_world(action: str, target: str, ref: str | None) -> dict[str, Any]:
-            answer = control.post(
-                f"/incident/{incident_id}/describe",
-                json={"action": action, "target": target, "confirmation_ref": ref},
-            )
-            answer.raise_for_status()
-            return dict(answer.json())
-
-        with described_by(ask_the_world):
+        with described_by(_describer(control, incident_id)):
             result, usage = _drive(arm, model, endpoints, tokens, body["brief"])
-        closed = control.post(
-            f"/incident/{incident_id}/close",
-            json={
-                "report": report_as_dict(result.output),
-                "model_input": model_input_text(list(result.all_messages())),
-                "input_tokens": usage["input_tokens"],
-            },
+        return _recorded(control, incident_id, arm, model, result, usage)
+
+
+def _describer(control: Any, incident_id: str) -> Any:
+    """The gates run operator-side in both topologies, same code. Only the
+    facts come from elsewhere, there being no simulator on this side."""
+
+    def ask_the_world(action: str, target: str, ref: str | None) -> dict[str, Any]:
+        answer = control.post(
+            f"/incident/{incident_id}/describe",
+            json={"action": action, "target": target, "confirmation_ref": ref},
         )
-        closed.raise_for_status()
-        evaluation = closed.json()
-        actions = control.get(f"/incident/{incident_id}/actions").json()
-        trace = control.get(f"/incident/{incident_id}/trace").json()
+        answer.raise_for_status()
+        return dict(answer.json())
+
+    return ask_the_world
+
+
+def _recorded(
+    control: Any, incident_id: str, arm: Arm, model: Any, result: Any, usage: dict[str, Any]
+) -> IncidentRecord:
+    """Close the incident, score it, and write down what the run left behind."""
+    messages = list(result.all_messages())
+    closed = control.post(
+        f"/incident/{incident_id}/close",
+        json={
+            "report": report_as_dict(result.output),
+            "model_input": model_input_text(messages),
+            "input_tokens": usage["input_tokens"],
+        },
+    )
+    closed.raise_for_status()
+    evaluation = closed.json()
 
     return IncidentRecord(
         incident_id=incident_id,
@@ -430,18 +452,65 @@ def run_remote(case: Path, *, arm: Arm, model: Any, endpoints: dict[str, str]) -
         version=shift.MILESTONE,
         commit=head_commit(),
         report=report_as_dict(result.output),
-        trace=trace,
+        trace=control.get(f"/incident/{incident_id}/trace").json(),
         checks=[_check(check) for check in evaluation.get("checks", [])],
         usage=usage,
         # `_model_name` because the arm may be scripted here, and a record
         # is serialised strictly: a `FunctionModel` would raise rather than be
         # stringified into something that reads like a model id.
         models={arm: _model_name(model)},
-        effects=actions,
-        refusals=refusals_in(list(result.all_messages())),
-        latency=latency_of(list(result.all_messages())),
+        effects=control.get(f"/incident/{incident_id}/actions").json(),
+        refusals=refusals_in(messages),
+        latency=latency_of(messages),
         passed=evaluation.get("passed"),
     )
+
+
+def resume(incident_id: str, *, arm: Arm, model: Any, endpoints: dict[str, str]) -> IncidentRecord:
+    """Work an incident the world still has open, holding only its id.
+
+    Nothing is handed over and nothing was kept. The keys are not read back
+    because they are not stored: `gates.acted` derives one from the action and
+    the target, so the same intent computes the same key in this process as in
+    the one that died, and the operator finds out an action has already been
+    taken by asking rather than by remembering.
+
+    What has to be read back is the evidence. `justified` reads step numbers
+    off the mirror, and the mirror went with the process.
+    """
+    import httpx2
+
+    from shift.operator.client import TraceMirror
+    from shift.operator.facts import described_by
+
+    base = os.getenv(CONTROL_URL, DEFAULT_CONTROL).rstrip("/")
+    token = os.environ.get("SHIFT_CONTROL_TOKEN", "")
+    with httpx2.Client(
+        base_url=base, headers={"authorization": f"Bearer {token}"}, timeout=30.0
+    ) as control:
+        found = standing(control, incident_id)
+        mirror = TraceMirror.rebuilt(found["trace"])
+        with described_by(_describer(control, incident_id)):
+            result, usage = _drive(arm, model, endpoints, found["tokens"], found["brief"], mirror)
+        return _recorded(control, incident_id, arm, model, result, usage)
+
+
+def standing(control: Any, incident_id: str) -> dict[str, Any]:
+    """One open incident, whole, or `KeyError` if the world no longer has it.
+
+    `KeyError` and not a class of our own: `World.get` raises it and the
+    control surface answers 404 for it, so this is the same failure having
+    crossed a network. A world that restarted rather than an operator is not
+    a resumable situation, and it has to say so rather than look empty.
+    """
+    answer = control.get(f"/incident/{incident_id}")
+    if answer.status_code == 404:
+        raise KeyError(incident_id)
+    answer.raise_for_status()
+    found = dict(answer.json())
+    if not found.get("mounted"):
+        raise KeyError(f"{incident_id} is no longer served; a later incident took its ports")
+    return found
 
 
 def _drive(
@@ -450,8 +519,13 @@ def _drive(
     endpoints: dict[str, str],
     tokens: dict[str, str],
     brief: dict[str, Any],
+    mirror: Any = None,
 ) -> tuple[Any, dict[str, Any]]:
-    """Build the arm operator-side and run it against the world's endpoints."""
+    """Build the arm operator-side and run it against the world's endpoints.
+
+    `mirror` is supplied only when resuming, where it carries the reads made
+    before the restart. A fresh one is the ordinary case.
+    """
     from meridian.agent_runtime import IncidentDeps, identity_for
     from shift.operator.client import TraceMirror
 
@@ -460,7 +534,7 @@ def _drive(
     # is reachable. The toolsets take endpoints and the brief comes back from
     # the control surface, which is the whole difference between the paths.
     deps = IncidentDeps(tools=None, identity=identity_for(ROLE))  # type: ignore[arg-type]
-    mirror = TraceMirror()
+    mirror = mirror if mirror is not None else TraceMirror()
     agent = module.build_agent(model)
     result = agent.run_sync(
         module.build_prompt(brief, deps),
@@ -538,6 +612,7 @@ def _parse(argv: Sequence[str] | None) -> argparse.Namespace:
     what = parser.add_mutually_exclusive_group(required=True)
     what.add_argument("--incident", help="case id under scenarios/day-one/cases")
     what.add_argument("--shift", help="a shift directory, e.g. scenarios/day-one")
+    what.add_argument("--resume", help="the id of an incident the world still has open")
     parser.add_argument("--arm", choices=sorted(ARMS), default="baseline")
     parser.add_argument("--live", action="store_true", help="pay for a real model")
     parser.add_argument("--out", help="write here instead of runs/<timestamp>/")
