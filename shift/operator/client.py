@@ -13,7 +13,9 @@ compared in the suite rather than assumed equal.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -31,6 +33,15 @@ GATEWAY = "gateway"
 # run — every tool, both arms, before a single token is spent.
 SEPARATOR = "."
 FLATTENED = "_"
+
+# The mirror a run is filling, so the runner that records the run can read it
+# back. An arm builds its own inside `build_toolsets`, which the simulator
+# calls — there is no return value to hand it out on.
+#
+# A ContextVar, like `described_by` and `driven_by`: a shift runs several
+# incidents in one process, and a mirror left set by the first would attribute
+# the second's calls to the seats that made the first one's.
+_FILLING: ContextVar[TraceMirror | None] = ContextVar("filling", default=None)
 
 # How the operator presents its seat. The gateway resolves the seat from the
 # presented identity (`plan.md` §7.5) and arrives at `04-24x7/03`; until then
@@ -52,6 +63,11 @@ class MirroredCall:
     # here, and a gate that cannot see this refuses the most on-point read in
     # the trace.
     result: Mapping[str, Any] | None = None
+    # Which seat made it. The world's trace cannot say: `ToolCall` has no such
+    # field and `meridian/tools.py` is not ours to widen. Here it is free —
+    # a toolset is built per seat, so the seat is known at the one place every
+    # call already crosses.
+    seat: str = ""
 
 
 @dataclass
@@ -65,7 +81,7 @@ class TraceMirror:
 
     calls: list[MirroredCall] = field(default_factory=list)
 
-    def record(self, tool: str, args: Mapping[str, Any], result: Any) -> None:
+    def record(self, tool: str, args: Mapping[str, Any], result: Any, seat: str = "") -> None:
         """Mirror one result, if it carried a step number.
 
         A result with no step is dropped rather than numbered. The mirror
@@ -84,6 +100,7 @@ class TraceMirror:
                 dict(args),
                 failed=isinstance(result.get("error"), str),
                 result=result,
+                seat=seat,
             )
         )
 
@@ -107,6 +124,16 @@ class TraceMirror:
     def steps(self) -> list[tuple[int, str]]:
         """Every mirrored call, in step order — the shape the trace is compared in."""
         return sorted((call.step, call.tool) for call in self.calls)
+
+    def by_seat(self) -> dict[str, str]:
+        """Step number to the seat that made it, for the record and the replay.
+
+        Keyed by the step as a string, because a record is JSON and JSON has
+        no integer keys. The latest writer wins: a step is one call and one
+        seat, so a collision would be two toolsets sharing a mirror and
+        disagreeing, which is worth letting the last one say.
+        """
+        return {str(call.step): call.seat for call in self.calls if call.seat}
 
     @classmethod
     def rebuilt(cls, trace: list[dict[str, Any]]) -> TraceMirror:
@@ -141,6 +168,32 @@ class TraceMirror:
         return mirror
 
 
+@contextmanager
+def filling() -> Iterator[TraceMirror]:
+    """Hold one mirror for the length of a run, and let the runner have it.
+
+    The arms take `mirror` as a parameter and build one when it is None. That
+    stays true; this only makes the one they built reachable, so a record can
+    say which seat made which call.
+    """
+    mirror = TraceMirror()
+    token = _FILLING.set(mirror)
+    try:
+        yield mirror
+    finally:
+        _FILLING.reset(token)
+
+
+def current_mirror() -> TraceMirror:
+    """The run's mirror if something is holding one, otherwise a fresh one.
+
+    Fresh rather than refused: an arm built outside a run — a test asking what
+    a seat is offered — has no runner to report to and should not need one.
+    """
+    held = _FILLING.get()
+    return held if held is not None else TraceMirror()
+
+
 def toolsets_for(
     seat: str,
     servers: Mapping[str, str],
@@ -164,21 +217,9 @@ def toolsets_for(
             id=name,
             auth=tokens.get(name),
             headers={SEAT_HEADER: seat},
-            process_tool_call=_mirroring(name, mirror),
+            process_tool_call=_mirroring(name, mirror, seat),
         )
         for name, endpoint in servers.items()
-    ]
-
-
-def local_toolsets(servers: Mapping[str, FastMCP], mirror: TraceMirror) -> list[MCPToolset[Any]]:
-    """The same toolsets in one process, for the offline path.
-
-    No endpoint and no token, because there is nothing to present them to. The
-    mirror still fills, so the gates still have evidence to read.
-    """
-    return [
-        MCPToolset(server, id=name, process_tool_call=_mirroring(name, mirror))
-        for name, server in servers.items()
     ]
 
 
@@ -204,7 +245,7 @@ def gated_toolsets(
     from shift.gateway.app import build_gateway
 
     gateway, _ = build_gateway(dict(servers), seat_of=lambda _: seat, audit=audit)
-    return [MCPToolset(gateway, id=GATEWAY, process_tool_call=_mirroring(None, mirror))]
+    return [MCPToolset(gateway, id=GATEWAY, process_tool_call=_mirroring(None, mirror, seat))]
 
 
 def for_model(toolsets: list[AbstractToolset[Any]]) -> list[AbstractToolset[Any]]:
@@ -265,7 +306,7 @@ class _Flattened(WrapperToolset[Any]):
         )
 
 
-def _mirroring(server: str | None, mirror: TraceMirror) -> Any:
+def _mirroring(server: str | None, mirror: TraceMirror, seat: str) -> Any:
     """Mask both directions, then record the result on its way to the model.
 
     The name mirrored is the **namespaced** one, and the arguments are the
@@ -283,7 +324,7 @@ def _mirroring(server: str | None, mirror: TraceMirror) -> Any:
     async def process(ctx: RunContext[Any], call_tool: Any, name: str, args: dict[str, Any]) -> Any:
         async def call_and_record(tool: str, sent: dict[str, Any]) -> Any:
             result = await call_tool(tool, sent)
-            mirror.record(tool if server is None else f"{server}.{tool}", sent, result)
+            mirror.record(tool if server is None else f"{server}.{tool}", sent, result, seat)
             return result
 
         return await masking(call_and_record)(name, args)

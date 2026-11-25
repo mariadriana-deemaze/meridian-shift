@@ -19,7 +19,13 @@ from pydantic_ai.toolsets import AbstractToolset
 
 from meridian.agent_runtime import IncidentDeps
 from shift.operator import CACHING, RETRIES
-from shift.operator.client import TraceMirror, for_model, gated_toolsets, toolsets_for
+from shift.operator.client import (
+    TraceMirror,
+    current_mirror,
+    for_model,
+    gated_toolsets,
+    toolsets_for,
+)
 from shift.world.servers import build_local_servers
 
 SEAT = "triage"
@@ -101,7 +107,7 @@ def toolsets(
     evidence the Lead's gates check, so a mirror of its own would leave
     `justified` unable to see the very calls it has to judge.
     """
-    mirror = mirror if mirror is not None else TraceMirror()
+    mirror = mirror if mirror is not None else current_mirror()
     if endpoints is None:
         found = gated_toolsets(SEAT, build_local_servers(deps.tools), mirror)
     else:

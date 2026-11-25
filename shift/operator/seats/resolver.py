@@ -22,7 +22,13 @@ from pydantic_ai.toolsets import AbstractToolset, FunctionToolset
 from meridian.agent_runtime import IncidentDeps
 from shift.operator import CACHING, RETRIES
 from shift.operator.approvals import Ledger
-from shift.operator.client import TraceMirror, for_model, gated_toolsets, toolsets_for
+from shift.operator.client import (
+    TraceMirror,
+    current_mirror,
+    for_model,
+    gated_toolsets,
+    toolsets_for,
+)
 from shift.operator.gates import gated
 from shift.world.servers import build_local_servers
 
@@ -81,7 +87,7 @@ def toolsets(
     mirror: TraceMirror | None = None,
 ) -> list[AbstractToolset[IncidentDeps]]:
     """The vendor reads, plus the two actions behind their gates."""
-    mirror = mirror if mirror is not None else TraceMirror()
+    mirror = mirror if mirror is not None else current_mirror()
     if endpoints is None:
         vendor = gated_toolsets(
             SEAT, build_local_servers(deps.tools, deps.memory, _team(deps)), mirror
@@ -142,6 +148,7 @@ def _actions(
             evidence,
             {"service": service, "instance": instance},
             ledger,
+            SEAT,
         )
 
     async def rollback_deployment(
@@ -160,6 +167,7 @@ def _actions(
             evidence,
             {"deployment_id": deployment_id},
             ledger,
+            SEAT,
         )
 
     # Named the way the gateway names everything else. The model sees one

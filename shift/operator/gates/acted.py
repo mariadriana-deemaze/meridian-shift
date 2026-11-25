@@ -40,6 +40,7 @@ async def gated(
     evidence: list[int],
     arguments: dict[str, Any],
     ledger: Ledger | None = None,
+    seat: str = "",
 ) -> dict[str, Any]:
     """Controls 1 and 2, the idempotency check, then the vendor call.
 
@@ -67,10 +68,13 @@ async def gated(
     permitted = authorize(request, ledger)
     decided(permitted, tool)
     if not permitted.allowed:
-        return refused(permitted) | await _asked_for(request, toolset, ledger, permitted)
+        return refused(permitted) | await _asked_for(
+            request, toolset, ledger, permitted, _recording(toolset, mirror, seat)
+        )
 
     key = intent_key(action, target)
-    done = await already_applied(toolset.direct_call_tool, key)
+    asking = _recording(toolset, mirror, seat)
+    done = await already_applied(asking, key)
     if done is not None:
         return done
 
@@ -87,12 +91,33 @@ async def gated(
     # holds, which is what `justified` reads.
     named = f"{DEPLOYMENTS}.{tool}"
     result = await toolset.direct_call_tool(named, sent)
-    mirror.record(named, sent, result)
-    return await reconciled(toolset.direct_call_tool, key, result)
+    # The seat as well, because this call does not go through the toolset's
+    # own mirroring hook — it is made here, by hand, after the gates. Without
+    # it every action in the record is attributed to nobody, and a replay
+    # draws the one thing the arm actually did on no card at all.
+    mirror.record(named, sent, result, seat)
+    return await reconciled(asking, key, result)
+
+
+def _recording(toolset: MCPToolset[Any], mirror: TraceMirror, seat: str) -> Any:
+    """The door, with everything the operator asks of it going in the mirror.
+
+    These calls are the harness's own — the status of a key, the approval the
+    gate asked for — and they reach the world like any other, so they are in
+    its trace. Unmirrored they are in the record attributed to nobody, and a
+    replay draws them on no card at all.
+    """
+
+    async def ask(tool: str, arguments: dict[str, Any]) -> Any:
+        answer = await toolset.direct_call_tool(tool, arguments)
+        mirror.record(tool, arguments, answer, seat)
+        return answer
+
+    return ask
 
 
 async def _asked_for(
-    request: Any, toolset: MCPToolset[Any], ledger: Ledger | None, verdict: Verdict
+    request: Any, toolset: MCPToolset[Any], ledger: Ledger | None, verdict: Verdict, asking: Any
 ) -> dict[str, Any]:
     """Ask for the approval the gate said would unblock this, and do not wait.
 
@@ -106,7 +131,7 @@ async def _asked_for(
     """
     if verdict.remedy != "approval" or ledger is None:
         return {}
-    answer = await request_and_record(request, toolset.direct_call_tool, ledger)
+    answer = await request_and_record(request, asking, ledger)
     return {"approval_requested": answer}
 
 

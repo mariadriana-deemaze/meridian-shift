@@ -21,7 +21,7 @@ import argparse
 import os
 import subprocess
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from importlib import import_module
 from pathlib import Path
@@ -37,6 +37,7 @@ from meridian.agent_runtime import (
     run_incident,
 )
 from shift.duty.record import Arm, IncidentRecord, ShiftRecord, verdict_of
+from shift.operator.client import filling
 from shift.telemetry.otel import UNKNOWN, instrument_agents, working
 from shift.world.session import Shift
 
@@ -70,12 +71,14 @@ SHIFT_FILE = "shift.yaml"
 
 @dataclass
 class DutyRun:
-    """An offline run, plus the two things the simulator's run object has no
-    place for: which arm worked the incident, and what drove it."""
+    """An offline run, plus the three things the simulator's run object has no
+    place for: which arm worked the incident, what drove it, and which seat
+    made which call."""
 
     run: IncidentRun
     arm: Arm = "baseline"
     model: str = SCRIPTED
+    seats: dict[str, str] = field(default_factory=dict)
 
     @property
     def trace(self) -> Any:
@@ -123,6 +126,7 @@ class DutyRun:
             models={self.arm: self.model},
             effects=[record.public() for record in self.run.sim.executor.audit],
             refusals=refusals_in(self.run.messages),
+            seats=dict(self.seats),
             memory_after=_memory(self.run),
             latency=latency_of(self.run.messages),
             passed=None if evaluation is None else evaluation.passed,
@@ -171,7 +175,7 @@ def run_arm(
     the spend table.
     """
     module = import_module(ARMS[arm])
-    with working(_case_id(case), shift_id, run_id):
+    with working(_case_id(case), shift_id, run_id), filling() as mirror:
         run = run_incident(
             module,
             Path(case),
@@ -180,7 +184,7 @@ def run_arm(
             role=role,
             memory_path=memory_path,
         )
-    return DutyRun(run, arm=arm, model=name or _model_name(model))
+    return DutyRun(run, arm=arm, model=name or _model_name(model), seats=mirror.by_seat())
 
 
 def _seat_scripts() -> dict[str, Any]:
@@ -528,9 +532,13 @@ def run_remote(
         body = opened.json()
         incident_id, tokens = body["incident_id"], body["tokens"]
 
-        with described_by(_describer(control, incident_id)), working(incident_id, run_id=run_id):
+        with (
+            described_by(_describer(control, incident_id)),
+            working(incident_id, run_id=run_id),
+            filling() as mirror,
+        ):
             result, usage = _drive(arm, model, endpoints, tokens, body["brief"])
-        return _recorded(control, incident_id, arm, model, result, usage)
+        return _recorded(control, incident_id, arm, model, result, usage, mirror.by_seat())
 
 
 def _describer(control: Any, incident_id: str) -> Any:
@@ -549,7 +557,13 @@ def _describer(control: Any, incident_id: str) -> Any:
 
 
 def _recorded(
-    control: Any, incident_id: str, arm: Arm, model: Any, result: Any, usage: dict[str, Any]
+    control: Any,
+    incident_id: str,
+    arm: Arm,
+    model: Any,
+    result: Any,
+    usage: dict[str, Any],
+    seats: dict[str, str] | None = None,
 ) -> IncidentRecord:
     """Close the incident, score it, and write down what the run left behind."""
     messages = list(result.all_messages())
@@ -579,6 +593,7 @@ def _recorded(
         models={arm: _model_name(model)},
         effects=control.get(f"/incident/{incident_id}/actions").json(),
         refusals=refusals_in(messages),
+        seats=dict(seats or {}),
         latency=latency_of(messages),
         passed=evaluation.get("passed"),
     )

@@ -194,3 +194,51 @@ def test_a_trailing_slash_on_the_world_url_does_not_double(
 def test_an_unknown_incident_is_refused_by_name(tmp_path: Path) -> None:
     with pytest.raises(SystemExit, match="inc-9-nonexistent"):
         main(["--incident", "inc-9-nonexistent", "--arm", "baseline", "--out", str(tmp_path)])
+
+
+# Which seat made which call -----------------------------------------------
+#
+# The world's trace cannot say. `ToolCall` has no seat field and
+# `meridian/tools.py` is not ours to widen, so the operator's mirror reports
+# it, keyed by the step the world gave.
+
+
+def test_every_traced_call_is_attributed_to_a_seat() -> None:
+    """No gaps. An unattributed call is drawn on no card in the replay, and the
+    arm that fans out then looks exactly like the one that does not."""
+    record = run_offline(INC_1, script=CAREFUL).record()
+    assert record.trace
+    assert {str(call["step"]) for call in record.trace} == set(record.seats)
+
+
+def test_a_single_agent_arm_attributes_everything_to_itself() -> None:
+    record = run_offline(INC_1, script=CAREFUL).record()
+    assert set(record.seats.values()) == {"baseline"}
+
+
+def test_an_action_is_attributed_and_not_only_the_reads() -> None:
+    """Actions do not go through the toolset's mirroring hook — they are made
+    by hand in `gates.acted`, after the gates. Unmirrored there, the one thing
+    the run actually did is the one thing attributed to nobody."""
+    record = run_offline(INC_1, script=CAREFUL).record()
+    acted = [call for call in record.trace if call["tool"] == "deployments.restart_workload"]
+    assert acted
+    assert all(record.seats[str(call["step"])] == "baseline" for call in acted)
+
+
+def test_the_harness_asking_on_a_seats_behalf_is_attributed_to_that_seat() -> None:
+    """The idempotency precheck and the approval request are the operator's own
+    calls, not the model's. They reach the world like any other and are in its
+    trace, so leaving them unattributed puts harness traffic on no card."""
+    record = run_offline(INC_1, script=CAREFUL).record()
+    asked = [call for call in record.trace if call["tool"] == "operations.action_status"]
+    assert asked
+    assert all(record.seats[str(call["step"])] == "baseline" for call in asked)
+
+
+def test_the_seats_survive_the_round_trip() -> None:
+    """JSON has no integer keys, so the step is stored as a string. A record
+    that lost them on the way to disk would attribute nothing in the replay,
+    which reads the file and never the run."""
+    record = run_offline(INC_1, script=CAREFUL).record()
+    assert IncidentRecord.from_json(record.to_json()).seats == record.seats

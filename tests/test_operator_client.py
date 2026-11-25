@@ -198,3 +198,22 @@ async def agent_over(
             await stack.enter_async_context(app.router.lifespan_context(app))
             toolset.client.transport.httpx_client_factory = asgi_factory(app, spy)
         yield Agent(FunctionModel(script), toolsets=toolsets), tokens
+
+
+def test_the_runs_mirror_does_not_outlive_the_run() -> None:
+    """A shift works several incidents in one process. A mirror left set by
+    the first would have the second's calls attributed to the seats that made
+    the first one's, and both records would be wrong while looking full."""
+    from shift.operator.client import current_mirror, filling
+
+    with filling() as mine:
+        assert current_mirror() is mine
+    assert current_mirror() is not mine
+
+
+def test_an_arm_built_outside_a_run_still_gets_a_mirror() -> None:
+    """Fresh rather than refused. A test asking what a seat is offered has no
+    runner to report to and should not need one."""
+    from shift.operator.client import current_mirror
+
+    assert current_mirror().calls == []

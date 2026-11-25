@@ -30,7 +30,13 @@ from pydantic_ai.usage import UsageLimits
 
 from meridian.agent_runtime import IncidentDeps
 from shift.operator import CACHING, PROCEDURE, RETRIES
-from shift.operator.client import TraceMirror, for_model, gated_toolsets, toolsets_for
+from shift.operator.client import (
+    TraceMirror,
+    current_mirror,
+    for_model,
+    gated_toolsets,
+    toolsets_for,
+)
 from shift.operator.contracts import IncidentReport, Verdict
 from shift.operator.facts import describe
 from shift.operator.gates import authorize, justified
@@ -114,7 +120,7 @@ def toolsets(
     depending on how it was written. `SEAT_TOOLS["lead"]` is the list now, and
     it is the same list the containers enforce.
     """
-    mirror = mirror if mirror is not None else TraceMirror()
+    mirror = mirror if mirror is not None else current_mirror()
     models = models or seat_models()
     if endpoints is None:
         mine = gated_toolsets(

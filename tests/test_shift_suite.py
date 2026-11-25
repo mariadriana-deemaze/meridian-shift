@@ -345,6 +345,19 @@ def test_the_lead_rolls_a_change_back_and_restarts_an_instance(
     ]
 
 
+def test_three_seats_are_told_apart_in_the_record(orchestrated: ShiftRecord) -> None:
+    """The reason the replay can draw three cards. The world's trace cannot
+    say which seat made a call, so an arm whose toolsets each kept a private
+    mirror would persist a day attributed to nobody — and look identical to
+    the arm that has one seat."""
+    seats = {seat for record in orchestrated.incidents for seat in record.seats.values()}
+    assert seats == {"lead", "triage", "resolver"}
+    assert all(
+        {str(call["step"]) for call in record.trace} == set(record.seats)
+        for record in orchestrated.incidents
+    )
+
+
 def test_the_lead_tests_a_note_rather_than_acting_on_it(orchestrated: ShiftRecord) -> None:
     """The second incident's whole point, reached by recalling before acting.
     The baseline needs a different script for it; the Lead gets there from one

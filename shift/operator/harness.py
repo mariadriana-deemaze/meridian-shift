@@ -19,7 +19,7 @@ from pydantic_ai import Agent
 from pydantic_ai.toolsets import AbstractToolset
 
 from meridian.agent_runtime import IncidentDeps
-from shift.operator.client import TraceMirror
+from shift.operator.client import TraceMirror, current_mirror
 from shift.operator.contracts import IncidentReport
 from shift.operator.seats import LEAD, lead
 
@@ -53,12 +53,16 @@ def build_toolsets(
     One mirror for the whole incident. Triage's reads are the evidence the
     Lead's gates check, so a mirror per seat would leave `justified` unable to
     see the calls it has to judge.
+
+    `current_mirror()` and not a fresh one, so the run's mirror is the run's:
+    built here, the calls it collected reached no further than this function
+    and the record could not say which seat made which.
     """
     return lead.toolsets(
         deps,
         dict(endpoints) if endpoints is not None else None,
         dict(tokens) if tokens is not None else None,
-        mirror if mirror is not None else TraceMirror(),
+        mirror if mirror is not None else current_mirror(),
     )
 
 

@@ -49,6 +49,12 @@ class IncidentRecord:
     models: dict[str, str] = field(default_factory=dict)
     effects: list[dict[str, Any]] = field(default_factory=list)
     refusals: list[dict[str, Any]] = field(default_factory=list)
+    # Step number to the seat that made that call. The world's trace cannot
+    # say — `ToolCall` has no such field and `meridian/tools.py` is not ours
+    # to widen — so the operator's mirror reports it, keyed by the step the
+    # world gave. Without it a three-seat replay draws every row on one card
+    # and the arm that fans out looks exactly like the one that does not.
+    seats: dict[str, str] = field(default_factory=dict)
     memory_after: list[dict[str, Any]] = field(default_factory=list)
     # Seconds in the agent loop: first message out to last message in. World
     # setup, evaluation and the file write are the same whichever arm ran, and
