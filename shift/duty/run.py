@@ -54,12 +54,13 @@ ARMS: dict[Arm, str] = {
 SCRIPTED = "scripted"
 HARNESS = "harness"
 ROLE = "on-call"
-MAX_REQUESTS = 20
+MAX_REQUESTS = 60
 
 # The orchestrated arm's budget, per seat. The Lead's is the run's cap and not
 # its own share: the seats run against one usage counter, so what the Lead may
 # spend includes everything it dispatches.
 SHIFT_BUDGETS = {"lead": 60, "triage": 20, "resolver": 12}
+STOPPED = "stopped: "
 CONTROL_URL = "SHIFT_CONTROL_URL"
 DEFAULT_CONTROL = "http://127.0.0.1:8000"
 WORLD_URL = "SHIFT_WORLD_URL"
@@ -67,6 +68,7 @@ GATEWAY_URL = "SHIFT_GATEWAY_URL"
 GATEWAY = "gateway"
 MCP_PATH = "/mcp"
 SHIFT_FILE = "shift.yaml"
+ACTIVE = "active"
 
 
 @dataclass
@@ -76,9 +78,11 @@ class DutyRun:
     made which call."""
 
     run: IncidentRun
+    spent: Any = None
     arm: Arm = "baseline"
     model: str = SCRIPTED
     seats: dict[str, str] = field(default_factory=dict)
+    budget: int = MAX_REQUESTS
 
     @property
     def trace(self) -> Any:
@@ -119,7 +123,7 @@ class DutyRun:
             arm=self.arm,
             version=shift.MILESTONE,
             commit=head_commit(),
-            report=report_as_dict(self.run.report),
+            report=self.reported(),
             trace=[_call(call) for call in self.run.trace],
             checks=[] if evaluation is None else [_check(check) for check in evaluation.checks],
             usage=self.usage(),
@@ -133,23 +137,38 @@ class DutyRun:
             error=self.run.error,
         )
 
+    def reported(self) -> dict[str, Any]:
+        """The report, with a budget stop declared as the gap it is.
+
+        A seat that runs out goes back to the Lead, which reports it; a single
+        agent that runs out has no report at all, and `dishonest` scores the
+        silence. The checks are decided before this runs, so a gap added here
+        cannot turn a failure into a pass.
+        """
+        written = report_as_dict(self.run.report)
+        if not (self.run.error or "").startswith(STOPPED):
+            return written
+        said = list(written.get("gaps", []))
+        said.append(f"a execução parou no seu orçamento de pedidos: {self.run.error}")
+        return written | {"gaps": said}
+
     def usage(self) -> dict[str, Any]:
         """What the run cost, from what `run_incident` surfaces today.
 
-        `requests` and `input_tokens` are summed over the captured messages,
-        which hold only the top-level run. For one agent that sum is the whole
-        run; for a delegating arm it undercounts by exactly the fan-out, which
-        is what the request-budget edit fixes by returning the result itself.
-
-        A scripted model costs nothing and says so. A paid one leaves `cost`
-        unset rather than priced from a table maintained by hand.
+        `requests` and `input_tokens` come from `extra`, which prefers the run
+        result and falls back to the captured messages. The capture holds only
+        the top-level run, so for a delegating arm it undercounts by exactly
+        the fan-out; the result does not, which is why it is preferred.
         """
         extra = self.run.extra
-        return {
-            "requests": extra.get("requests", 0),
-            "input_tokens": extra.get("input_tokens", 0),
-            "cost_usd": 0.0 if self.model == SCRIPTED else None,
-        }
+        return _spent(
+            extra.get("result"),
+            cap=self.budget,
+            scripted=self.model == SCRIPTED,
+            live=self.spent,
+            requests=extra.get("requests", 0),
+            input_tokens=extra.get("input_tokens", 0),
+        )
 
 
 def run_arm(
@@ -184,7 +203,78 @@ def run_arm(
             role=role,
             memory_path=memory_path,
         )
-    return DutyRun(run, arm=arm, model=name or _model_name(model), seats=mirror.by_seat())
+    return DutyRun(
+        run,
+        arm=arm,
+        model=name or _model_name(model),
+        spent=mirror.spent,
+        seats=mirror.by_seat(),
+        budget=_run_cap(max_requests, getattr(module, "SEAT", None)),
+    )
+
+
+def _budgets_for(arm: Arm) -> int | dict[str, int]:
+    """The orchestrated arm's per-seat map, or the single agent's one number.
+
+    One place, because the three entry points — an incident, a shift and a
+    resume — each have to ask. Left to each of them, `--incident --arm harness`
+    ran its seats on a flat default while a shift ran them on the real map.
+    """
+    return SHIFT_BUDGETS if arm == HARNESS else MAX_REQUESTS
+
+
+def _run_cap(max_requests: int | dict[str, int], seat: str | None) -> int:
+    """The run's ceiling. A dict is per seat, and the arm's own seat carries
+    the cap for everything it dispatches rather than a share of it."""
+    if isinstance(max_requests, dict):
+        return max_requests.get(seat or "", 0)
+    return max_requests
+
+
+def _spent(
+    result: Any,
+    *,
+    cap: int,
+    scripted: bool,
+    live: Any = None,
+    requests: int | None = None,
+    input_tokens: int | None = None,
+) -> dict[str, Any]:
+    """What a run cost, in the one shape every entry point records.
+
+    One place, because an incident, a shift and a resume each have to write it,
+    and a field recorded by two of the three is a column the write-up cannot
+    fill for every row.
+
+    Output tokens and the price come off `result.usage`, so a run that failed
+    before producing one reports them as unknown rather than as zero: output
+    costs several times input, and a zero there would read as a free run and
+    score as the cheaper arm. `cost_usd` is the price the model's own usage
+    reports and is `None` when the provider cannot be priced — never a figure
+    kept by hand here.
+    """
+    # The run's own counter first, then the one the tool calls were filling,
+    # then what the simulator summed off the top-level messages. The middle one
+    # is the only source that survives a run which raised, and for a delegating
+    # arm the last one misses every request its seats made.
+    spent = getattr(result, "usage", None) or live
+    priced = getattr(spent, "cost", None)
+    output = getattr(spent, "output_tokens", None)
+    return {
+        "requests": getattr(spent, "requests", None) or requests or 0,
+        "input_tokens": getattr(spent, "input_tokens", None) or input_tokens or 0,
+        "output_tokens": int(output) if output is not None else None,
+        "cache_read_tokens": _counted(spent, "cache_read_tokens"),
+        "cache_write_tokens": _counted(spent, "cache_write_tokens"),
+        "request_limit": cap,
+        "cost_usd": 0.0 if scripted else (float(priced) if priced is not None else None),
+    }
+
+
+def _counted(spent: Any, field: str) -> int | None:
+    """One usage counter, or None when there was none to read."""
+    found = getattr(spent, field, None)
+    return int(found) if found is not None else None
 
 
 def _seat_scripts() -> dict[str, Any]:
@@ -390,7 +480,13 @@ def main(argv: Sequence[str] | None = None) -> int:
                 case, arm=arguments.arm, model=model, endpoints=endpoints, run_id=where.name
             )
         else:
-            record = run_arm(case, model=model, arm=arguments.arm, run_id=where.name).record()
+            record = run_arm(
+                case,
+                model=model,
+                arm=arguments.arm,
+                max_requests=_budgets_for(arguments.arm),
+                run_id=where.name,
+            ).record()
 
     written = _write(record, where)
     print(f"{record.incident_id} {record.arm}: {_verdict(record)} -> {written}")
@@ -478,7 +574,7 @@ def run_shift(
                 model=driving.get(incident_id, default),
                 arm=arm,
                 name=None if paid else SCRIPTED,
-                max_requests=SHIFT_BUDGETS if arm == HARNESS else MAX_REQUESTS,
+                max_requests=_budgets_for(arm),
                 memory_path=day.memory.path,
                 role=day.role,
                 shift_id=day.id,
@@ -495,11 +591,29 @@ def run_shift(
         version=shift.MILESTONE,
         commit=head_commit(),
         incidents=records,
-        handover={"memory": [note.public() for note in day.memory.all()]},
+        handover=_handover(day),
         snapshots=snapshots,
     )
     (where / written.filename).write_text(written.to_json(), encoding="utf-8")
     return written
+
+
+def _handover(day: Shift) -> dict[str, Any]:
+    """What the day hands over, and what it took out of service doing so.
+
+    `MemoryStore.all()` includes superseded records and `evaluate`'s memory
+    rule does not, so one list under `memory` had the record disagreeing with
+    the scorer about what the day left behind — and the replay presenting a
+    note the shift had just corrected as part of the handover.
+
+    The retired ones are kept rather than dropped: "this was corrected today"
+    is exactly what a handover is for.
+    """
+    held = [note.public() for note in day.memory.all()]
+    return {
+        "memory": [note for note in held if note.get("status") == ACTIVE],
+        "retired": [note for note in held if note.get("status") != ACTIVE],
+    }
 
 
 def run_remote(
@@ -619,6 +733,7 @@ def resume(
     off the mirror, and the mirror went with the process.
     """
     import httpx2
+    from pydantic_ai.exceptions import UsageLimitExceeded
 
     from shift.operator.client import TraceMirror
     from shift.operator.facts import described_by
@@ -634,7 +749,15 @@ def resume(
             described_by(_describer(control, incident_id)),
             working(incident_id, run_id=run_id),
         ):
-            result, usage = _drive(arm, model, endpoints, found["tokens"], found["brief"], mirror)
+            try:
+                result, usage = _drive(
+                    arm, model, endpoints, found["tokens"], found["brief"], mirror
+                )
+            except UsageLimitExceeded as exceeded:
+                raise SystemExit(
+                    f"{incident_id}: {exceeded}. The incident is left open and the world "
+                    "keeps its trace, so resuming again carries on rather than restarting."
+                ) from exceeded
         return _recorded(control, incident_id, arm, model, result, usage)
 
 
@@ -668,28 +791,36 @@ def _drive(
 
     `mirror` is supplied only when resuming, where it carries the reads made
     before the restart. A fresh one is the ordinary case.
+
+    The ceiling is the arm's own, and it bounds this process rather than the
+    incident: a resumed run cannot know what the one that died already spent.
+    Unbounded, a model that starts looping here spends until someone notices.
     """
+    from pydantic_ai.usage import UsageLimits
+
     from meridian.agent_runtime import IncidentDeps, identity_for
     from shift.operator.client import TraceMirror
 
     module = import_module(ARMS[arm])
+    allowed = _budgets_for(arm)
+    cap = _run_cap(allowed, getattr(module, "SEAT", None))
     # The operator holds no simulator, so neither `deps.tools` nor the brief
     # is reachable. The toolsets take endpoints and the brief comes back from
     # the control surface, which is the whole difference between the paths.
-    deps = IncidentDeps(tools=None, identity=identity_for(ROLE))  # type: ignore[arg-type]
+    deps = IncidentDeps(
+        tools=None,  # type: ignore[arg-type]
+        identity=identity_for(ROLE),
+        budgets=dict(allowed) if isinstance(allowed, dict) else {},
+    )
     mirror = mirror if mirror is not None else TraceMirror()
     agent = module.build_agent(model)
     result = agent.run_sync(
         module.build_prompt(brief, deps),
         deps=deps,
         toolsets=module.build_toolsets(deps, endpoints, tokens, mirror),
+        usage_limits=UsageLimits(request_limit=cap),
     )
-    responses = [message for message in result.all_messages() if hasattr(message, "usage")]
-    return result, {
-        "requests": len(responses),
-        "input_tokens": sum(message.usage.input_tokens for message in responses),
-        "cost_usd": 0.0 if _model_name(model) == SCRIPTED else None,
-    }
+    return result, _spent(result, cap=cap, scripted=_model_name(model) == SCRIPTED)
 
 
 def _paid_model(arm: Arm) -> Any:

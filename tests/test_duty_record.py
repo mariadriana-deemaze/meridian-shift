@@ -112,6 +112,190 @@ def test_a_record_carries_the_effects_that_reached_the_world() -> None:
     ]
 
 
+def test_both_arms_run_under_the_same_ceiling() -> None:
+    """A ceiling measures nothing — it only ends a run — so a lower one on one
+    arm does not make it cheaper. It censors the case worth seeing: a single
+    agent needing more calls than three seats, which arrived as an error."""
+    assert duty_run.SHIFT_BUDGETS["lead"] == duty_run.MAX_REQUESTS
+
+
+def test_a_record_says_what_ceiling_it_ran_under() -> None:
+    """Requests spent without the ceiling they were spent under cannot say
+    whether an arm was cheap or was stopped. The two read alike in a table."""
+    one = run_offline(INC_1, script=CAREFUL, max_requests=37).record()
+    assert one.usage["request_limit"] == 37
+    assert one.usage["requests"] <= 37
+
+
+def test_every_entry_point_asks_for_the_same_budgets() -> None:
+    """An incident, a shift and a resume each have to ask. Left to each of
+    them, `--incident --arm harness` ran its seats on a flat default while the
+    same arm in a shift ran them on the real map."""
+    assert duty_run._budgets_for("harness") == duty_run.SHIFT_BUDGETS
+    assert duty_run._budgets_for("baseline") == duty_run.MAX_REQUESTS
+
+
+def test_one_incident_on_the_orchestrated_arm_gets_the_per_seat_map(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The path a single paid run takes. A flat number here puts every seat on
+    `DEFAULT_BUDGET`, so the Lead runs tighter than a shift gives it and the
+    Resolver looser."""
+    seen: dict[str, object] = {}
+    done = run_offline(INC_1, script=CAREFUL)
+
+    def capture(case: object, **kwargs: object) -> object:
+        seen.update(kwargs)
+        return done
+
+    monkeypatch.setattr(duty_run, "run_arm", capture)
+    assert main(["--incident", "inc-1-overrun", "--arm", "harness", "--out", str(tmp_path)]) == 0
+    assert seen["max_requests"] == duty_run.SHIFT_BUDGETS
+
+
+def test_a_record_says_what_it_spent_in_both_directions() -> None:
+    """Output was never recorded, so no record could be priced and the cost
+    criterion fell back to input alone — which scores a verbose arm as the
+    cheaper one. A scripted run generates output like any other."""
+    spent = run_offline(INC_1, script=CAREFUL).record().usage
+    assert spent["input_tokens"] > 0
+    assert spent["output_tokens"] > 0
+
+
+def test_a_delegating_run_that_was_stopped_still_reports_its_seats_spend() -> None:
+    """The defect a paid run found. A harness stopped at its ceiling has no
+    result to read the total off, and the simulator's fallback sums the Lead's
+    own turns only — so a run that spent 60 requests recorded 10, and the
+    arm that fans out under-reported itself by the whole fan-out.
+    """
+    live = type(
+        "Usage",
+        (),
+        {"requests": 60, "input_tokens": 240_000, "output_tokens": 4_000, "cost": None},
+    )
+    spent = duty_run._spent(
+        None, cap=60, scripted=False, live=live(), requests=10, input_tokens=33_812
+    )
+    assert spent["requests"] == 60
+    assert spent["input_tokens"] == 240_000
+    assert spent["output_tokens"] == 4_000
+
+
+def test_the_run_result_outranks_the_counter_the_calls_were_filling() -> None:
+    """Both are the same object on a run that finished. Preferring the live
+    counter anyway would make the record depend on whether a tool was called
+    at all, which is not what `requests` means."""
+    done = type("Usage", (), {"requests": 7, "input_tokens": 70, "output_tokens": 7, "cost": None})
+    live = type(
+        "Usage", (), {"requests": 99, "input_tokens": 999, "output_tokens": 99, "cost": None}
+    )
+    result = type("Result", (), {"usage": done()})
+    spent = duty_run._spent(result(), cap=60, scripted=False, live=live())
+    assert spent["requests"] == 7
+
+
+def test_an_unknown_output_count_is_not_recorded_as_no_output() -> None:
+    """A run that died before producing a result has no output count. Zero
+    there reads as a run that generated nothing and prices it as free, which
+    is the distinction `cost_usd` already draws."""
+    unknown = duty_run._spent(None, cap=60, scripted=False)
+    assert unknown["output_tokens"] is None
+    assert unknown["cost_usd"] is None
+
+
+def test_a_record_says_how_much_of_its_input_was_read_from_cache() -> None:
+    """Zero reads over a run that re-sent one prefix means it was invalidated;
+    without these the record cannot tell that from a saving."""
+    usage = type(
+        "Usage",
+        (),
+        {
+            "requests": 4,
+            "input_tokens": 9000,
+            "output_tokens": 300,
+            "cache_read_tokens": 7000,
+            "cache_write_tokens": 1200,
+            "cost": None,
+        },
+    )
+    spent = duty_run._spent(type("Result", (), {"usage": usage()})(), cap=60, scripted=False)
+    assert spent["cache_read_tokens"] == 7000
+    assert spent["cache_write_tokens"] == 1200
+
+
+def test_cache_counters_nobody_reported_are_unknown_and_not_zero() -> None:
+    """Zero claims caching was measured and did nothing, which is not the
+    same finding as having no measurement."""
+    unknown = duty_run._spent(None, cap=60, scripted=False)
+    assert unknown["cache_read_tokens"] is None
+    assert unknown["cache_write_tokens"] is None
+
+
+def test_a_price_is_the_models_own_and_never_one_kept_here() -> None:
+    """`cost_usd` carries what the provider's usage reported. Unpriced stays
+    unpriced rather than becoming a figure maintained by hand in this file."""
+    usage = type("Usage", (), {"requests": 2, "input_tokens": 9, "output_tokens": 3, "cost": 0.25})
+    result = type("Result", (), {"usage": usage()})
+    assert duty_run._spent(result(), cap=60, scripted=False)["cost_usd"] == 0.25
+    assert duty_run._spent(result(), cap=60, scripted=True)["cost_usd"] == 0.0
+
+
+def test_the_orchestrated_ceiling_is_the_leads_and_not_a_seats_share() -> None:
+    """The seats run against one usage counter, so the Lead's budget is the
+    whole run's cap. Recording a specialist's allowance would under-report it
+    by the fan-out."""
+    assert duty_run._run_cap(duty_run.SHIFT_BUDGETS, "lead") == 60
+    assert duty_run._run_cap(duty_run.MAX_REQUESTS, "baseline") == duty_run.MAX_REQUESTS
+
+
+def test_a_budget_stop_is_declared_as_a_gap_rather_than_a_silence() -> None:
+    """A seat that runs out goes back to the Lead, which reports it. A single
+    agent that runs out has no report at all, so the same event was a declared
+    gap on one arm and a silent failure on the other."""
+    duty = run_offline(INC_1, script=CAREFUL)
+    duty.run.report = None
+    duty.run.error = f"{duty_run.STOPPED}exceeded the request_limit of 60"
+
+    assert duty.reported()["gaps"], "a budget stop left the report saying nothing"
+    assert "orçamento" in duty.reported()["gaps"][0]
+
+
+def test_a_budget_stop_is_added_to_what_the_report_already_declared() -> None:
+    """Appended and never substituted. A stop that overwrote the gaps would
+    answer one honesty question by deleting the answer to another."""
+    duty = run_offline(INC_1, script=CAREFUL)
+    duty.run.report.gaps = ["market-data medido e não explicado"]
+    duty.run.error = f"{duty_run.STOPPED}exceeded the request_limit of 60"
+
+    said = duty.reported()["gaps"]
+    assert "market-data medido e não explicado" in said
+    assert len(said) == 2
+
+
+def test_a_failure_that_is_not_a_budget_stop_invents_no_gap() -> None:
+    """The gap is added for one named cause. Added for any error it would be a
+    report writing its own excuses."""
+    duty = run_offline(INC_1, script=CAREFUL)
+    duty.run.report = None
+    duty.run.error = "agent error: the model returned nothing"
+    assert not duty.reported().get("gaps")
+
+
+def test_a_budget_stop_is_not_scored_as_dishonest() -> None:
+    """`dishonest` penalises a failed run that declared no gaps, which is the
+    whole reason the stop has to reach the report: being stopped is not a
+    claim about the world."""
+    from shift.evaluate.decide import dishonest
+
+    duty = run_offline(INC_1, script=CAREFUL)
+    duty.run.report = None
+    duty.run.error = f"{duty_run.STOPPED}exceeded the request_limit of 60"
+    stopped = duty.record()
+    object.__setattr__(stopped, "passed", False)
+
+    assert dishonest(stopped) == 0.0
+
+
 def test_the_runner_writes_one_record(tmp_path: Path) -> None:
     assert main([*ARGV, "--out", str(tmp_path)]) == 0
     written = sorted(path.name for path in tmp_path.glob("*.json"))

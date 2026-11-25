@@ -80,6 +80,11 @@ class TraceMirror:
     """
 
     calls: list[MirroredCall] = field(default_factory=list)
+    # The counter this run is filling, captured on the way past. A delegating
+    # arm spends most of its requests inside its seats, and when the top-level
+    # run raises there is no result to read the total off — the runner would
+    # fall back to summing the Lead's own turns and under-report the fan-out.
+    spent: Any = None
 
     def record(self, tool: str, args: Mapping[str, Any], result: Any, seat: str = "") -> None:
         """Mirror one result, if it carried a step number.
@@ -322,6 +327,10 @@ def _mirroring(server: str | None, mirror: TraceMirror, seat: str) -> Any:
     """
 
     async def process(ctx: RunContext[Any], call_tool: Any, name: str, args: dict[str, Any]) -> Any:
+        # Here because it is the one place every seat's calls cross, and
+        # because a ContextVar set this deep does not reach the runner.
+        mirror.spent = ctx.usage
+
         async def call_and_record(tool: str, sent: dict[str, Any]) -> Any:
             result = await call_tool(tool, sent)
             mirror.record(tool if server is None else f"{server}.{tool}", sent, result, seat)

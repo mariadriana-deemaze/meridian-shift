@@ -205,6 +205,147 @@ def test_an_incident_the_world_never_had_is_a_key_error() -> None:
         standing(Control(Answer(404, {"error": "no such incident"})), "never-opened")
 
 
+# The ceiling on a resumed run --------------------------------------------
+
+
+class Spent:
+    """A run's aggregate usage, which is what the resumed run records."""
+
+    def __init__(self, requests: int = 1, *, output: int | None = 7, cost: Any = None) -> None:
+        self.requests = requests
+        self.input_tokens = 40
+        self.output_tokens = output
+        self.cost = cost
+
+
+class Agent:
+    """An agent that records the limits it was handed and returns nothing."""
+
+    def __init__(self, seen: dict[str, Any], spent: Spent | None = None) -> None:
+        self.seen = seen
+        self.spent = spent if spent is not None else Spent()
+
+    def run_sync(self, prompt: str, **kwargs: Any) -> Any:
+        self.seen.update(kwargs)
+        return type(
+            "Result",
+            (),
+            {"all_messages": lambda self: [], "output": None, "usage": self.spent},
+        )()
+
+
+def arm_module(seen: dict[str, Any], seat: str) -> Any:
+    built: dict[str, Any] = {}
+
+    def build_toolsets(deps: Any, *rest: Any) -> list[Any]:
+        built["budgets"] = dict(getattr(deps, "budgets", {}) or {})
+        return []
+
+    return type(
+        "Module",
+        (),
+        {
+            "SEAT": seat,
+            "build_agent": staticmethod(lambda model: Agent(seen)),
+            "build_prompt": staticmethod(lambda brief, deps: "go"),
+            "build_toolsets": staticmethod(build_toolsets),
+            "built": built,
+        },
+    )
+
+
+@pytest.mark.parametrize(
+    ("arm", "seat", "cap"),
+    [("baseline", "baseline", 60), ("harness", "lead", 60)],
+)
+def test_a_resumed_run_is_bounded_by_its_arms_ceiling(
+    monkeypatch: pytest.MonkeyPatch, arm: str, seat: str, cap: int
+) -> None:
+    """A resumed run carried no `usage_limits` at all. The incident it rejoins
+    is one the world still has open, so a model that starts looping there
+    spends until somebody notices — on the one path that is always live."""
+    from shift.duty import run as duty_run
+
+    seen: dict[str, Any] = {}
+    monkeypatch.setattr(duty_run, "import_module", lambda name: arm_module(seen, seat))
+    duty_run._drive(arm, "scripted", {}, {}, {"incident_id": "t-1"})  # type: ignore[arg-type]
+
+    assert seen["usage_limits"].request_limit == cap
+
+
+def test_a_resumed_run_records_the_ceiling_it_ran_under(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from shift.duty import run as duty_run
+
+    monkeypatch.setattr(duty_run, "import_module", lambda name: arm_module({}, "baseline"))
+    _, usage = duty_run._drive("baseline", "scripted", {}, {}, {})  # type: ignore[arg-type]
+    assert usage["request_limit"] == duty_run.MAX_REQUESTS
+
+
+def test_a_resumed_run_records_both_directions_of_tokens(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Off the run's own usage rather than summed over its messages: the
+    messages hold only the top-level run, so a resumed harness undercounted
+    by exactly the fan-out — and output was not recorded at all."""
+    from shift.duty import run as duty_run
+
+    monkeypatch.setattr(duty_run, "import_module", lambda name: arm_module({}, "baseline"))
+    _, usage = duty_run._drive("baseline", "scripted", {}, {}, {})  # type: ignore[arg-type]
+    assert usage["input_tokens"] == 40
+    assert usage["output_tokens"] == 7
+
+
+def test_a_resumed_harness_gives_its_seats_the_budgets_a_fresh_run_would(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Without them `_budget` falls back to a flat default for every seat, so
+    the resumed Lead ran under a tighter cap than a fresh one and the Resolver
+    under a looser."""
+    from shift.duty import run as duty_run
+
+    module = arm_module({}, "lead")
+    monkeypatch.setattr(duty_run, "import_module", lambda name: module)
+    duty_run._drive("harness", "scripted", {}, {}, {})  # type: ignore[arg-type]
+    assert module.built["budgets"] == duty_run.SHIFT_BUDGETS
+
+
+def test_a_resume_that_runs_out_says_the_incident_is_still_open(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Bounding the run created this exit, so it has to be worth reading. The
+    world keeps the trace and the incident stays open, which makes running out
+    a reason to resume again rather than a lost incident."""
+    import httpx2
+    from pydantic_ai.exceptions import UsageLimitExceeded
+
+    from shift.duty import run as duty_run
+
+    class NoClient:
+        def __init__(self, **kwargs: Any) -> None: ...
+
+        def __enter__(self) -> Any:
+            return self
+
+        def __exit__(self, *rest: Any) -> None:
+            return None
+
+    def out_of_budget(*args: Any, **kwargs: Any) -> Any:
+        raise UsageLimitExceeded("exceeded the request_limit of 60")
+
+    monkeypatch.setattr(httpx2, "Client", NoClient)
+    monkeypatch.setattr(duty_run, "standing", lambda *a: {"trace": [], "tokens": {}, "brief": {}})
+    monkeypatch.setattr(duty_run, "_drive", out_of_budget)
+    monkeypatch.setattr(duty_run, "_describer", lambda *a: lambda *rest: None)
+
+    with pytest.raises(SystemExit, match="left open") as stopped:
+        duty_run.resume("inc-3-lost-answer", arm="baseline", model="scripted", endpoints={})
+
+    assert "inc-3-lost-answer" in str(stopped.value)
+    assert "request_limit of 60" in str(stopped.value)
+
+
 def test_an_incident_whose_ports_were_taken_cannot_be_resumed() -> None:
     """Queryable and workable are different. An earlier incident keeps its
     trace and its log, but the next one took its ports, so its tokens open

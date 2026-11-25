@@ -126,6 +126,20 @@ async def test_every_call_of_a_turn_that_asked_for_several_carries_its_step() ->
 
 
 @pytest.mark.anyio
+async def test_the_mirror_captures_the_counter_the_run_is_filling() -> None:
+    """What the record falls back to when a run raises before producing a
+    result. A delegating arm spends most of its requests inside its seats, and
+    summing the top-level messages misses every one of them."""
+    incident = open_incident(CASE)
+    mirror = TraceMirror()
+    assert mirror.spent is None, "nothing has run yet"
+    async with agent_over(incident, "baseline", mirror) as (agent, _):
+        await agent.run("look at both components")
+    assert mirror.spent is not None, "no counter was captured"
+    assert mirror.spent.requests > 0
+
+
+@pytest.mark.anyio
 async def test_the_seat_and_the_token_are_presented_on_every_request() -> None:
     """The gateway resolves the seat from the presented identity
     (`plan.md` §7.5). Nothing reads the header until `04-24x7/03`, so this is

@@ -87,9 +87,12 @@ class ShiftRecord:
     say which incident went wrong, and the comparison this project exists to
     make needs the detail.
 
-    `handover` is the memory the shift ends holding. It duplicates the last
-    incident's `memory_after`, which is the point: a reader of a shift should
-    not have to know which incident ran last to find out what the day learnt.
+    `handover` is what the day leaves for the next one, under two keys. A
+    note the shift superseded is not part of what carries forward — the whole
+    of the second incident is correcting one — so `memory` holds the active
+    notes and `retired` holds the ones the day took out of service. Listing
+    both under `memory` had the record overstating the handover and the replay
+    showing a corrected note as though it still stood.
 
     `snapshots` are strings. `to_json` is strict, so a `Path` raises here
     rather than becoming something that no longer reads back.

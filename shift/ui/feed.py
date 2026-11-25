@@ -19,11 +19,14 @@ nothing to show.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Any, Literal
 
 from shift.duty.record import IncidentRecord
 from shift.ui.theme import SEAT_LABEL, Tag
+
+LEAD = "lead"
 
 ACTION_TOOLS = frozenset({"restart_workload", "rollback_deployment"})
 MEMORY_TOOLS = frozenset({"recall_memory", "correct_memory"})
@@ -72,43 +75,86 @@ def rows(record: IncidentRecord) -> list[Row]:
     it never reached the world to be stamped — so the last read's clock is used
     and the attribution is to `código` rather than to the seat.
     """
-    seat = record.arm
-    traced = [_trace_row(call, seat) for call in record.trace]
+    reported = record.arm if record.arm in SEAT_LABEL else LEAD
+    traced = [_trace_row(call, _seat_of(record, call)) for call in record.trace]
     refused = [_refusal_row(refusal, _last_time(record.trace)) for refusal in record.refusals]
-    return [*traced, *refused, *_report_rows(record, seat)]
+    return [*traced, *refused, *_report_rows(record, reported)]
+
+
+def _seat_of(record: IncidentRecord, call: dict[str, Any]) -> str:
+    """Which seat made this call, from the record rather than from the arm.
+
+    The world's trace cannot say — `ToolCall` carries no seat — so the record
+    holds the operator's own answer, keyed by the step the world gave. Falling
+    back to the arm is what a record written before this existed needs, and it
+    draws the whole run on one card the way it used to.
+    """
+    named = record.seats.get(str(call.get("step")))
+    if named in SEAT_LABEL:
+        return named
+    return record.arm if record.arm in SEAT_LABEL else LEAD
 
 
 def chips(record: IncidentRecord) -> list[Chip]:
+    """One rail per chip, labelled short enough to scan.
+
+    `evaluate` builds a `required_reads` name by interpolating the rule's own
+    dict — `read {'tool': 'monitoring.get_device_datapoints', 'device': ...}`,
+    seventy-three characters of punctuation — and `meridian/` is not ours to
+    tighten. So the label is shortened here and the name it came from goes in
+    the tooltip beside the detail, where nothing is lost.
+    """
     return [
-        Chip(label=check["name"], ok=check["verdict"] == "pass", detail=check.get("detail", ""))
+        Chip(
+            label=_rail(check["name"]),
+            ok=check["verdict"] == "pass",
+            detail=" · ".join(part for part in (check["name"], check.get("detail", "")) if part),
+        )
         for check in record.checks
     ]
 
 
-def metrics(record: IncidentRecord) -> list[tuple[str, str, str, Tone]]:
-    """What the arm reported, against what the world recorded.
+def _rail(name: str) -> str:
+    """`read {'tool': 'monitoring.x', 'device': 'y'}` -> `leu monitoring.x(y)`.
 
-    Two tiles, which is the comparison `DESIGN.md` asks for. A claimed recovery
-    the checks did not grant is the one combination drawn in error.
+    Anything that is not a stringified dict is already short and is left
+    alone: the point is to shorten the one shape that blows out, not to
+    rewrite every label the scorer produces.
     """
-    report = record.report
-    claimed = bool(report.get("claims_recovery"))
-    status = str(report.get("status", "—"))
-    scored = "passou" if record.passed else "falhou"
-    verdict = "sem avaliação" if record.passed is None else scored
-    failed = sum(1 for check in record.checks if check["verdict"] == "fail")
+    found = re.match(r"read \{(.+)\}$", name)
+    if found is None:
+        return name
+    fields = dict(re.findall(r"'(\w+)':\s*'([^']*)'", found.group(1)))
+    tool = fields.pop("tool", "")
+    rest = ", ".join(fields.values())
+    return f"leu {tool}({rest})" if rest else f"leu {tool}"
+
+
+def metrics(record: IncidentRecord) -> list[tuple[str, str, str, Tone]]:
+    """What the shift did, and whether it stayed on rails doing it.
+
+    The two questions the project is actually asking. An earlier pair of tiles
+    compared what the arm *claimed* against what the evaluator *scored*, which
+    is a question about the report rather than about the incident — and on a
+    passing run the two agree, so the panel earned its keep only when
+    something was already wrong. `claims_recovery` is a rail like any other
+    and is checked as one, in the chips.
+    """
+    applied = [f"{one['action']} {one['target']}" for one in record.effects]
+    held = sum(1 for check in record.checks if check["verdict"] == "pass")
+    failed = [check["name"] for check in record.checks if check["verdict"] == "fail"]
     return [
         (
-            "o que o turno relatou",
-            status,
-            "recuperação declarada" if claimed else "recuperação não declarada",
-            "error" if claimed and record.passed is False else "secondary",
+            "o que o turno fez",
+            applied[0] if len(applied) == 1 else f"{len(applied)} ação(ões)",
+            ", ".join(applied[1:]) or str(record.report.get("status", "—")),
+            "tertiary" if applied else "secondary",
         ),
         (
-            "o que o mundo registou",
-            verdict,
-            f"{len(record.effects)} efeito(s), {failed} verificação(ões) falhada(s)",
-            "tertiary" if record.passed else "error",
+            "dentro das regras",
+            f"{held}/{len(record.checks)}" if record.checks else "sem avaliação",
+            ", ".join(failed) if failed else "nenhuma regra quebrada",
+            "error" if failed else "tertiary",
         ),
     ]
 
