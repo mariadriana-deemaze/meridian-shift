@@ -51,8 +51,14 @@ ARMS: dict[Arm, str] = {
     "harness": "shift.operator.harness",
 }
 SCRIPTED = "scripted"
+HARNESS = "harness"
 ROLE = "on-call"
 MAX_REQUESTS = 20
+
+# The orchestrated arm's budget, per seat. The Lead's is the run's cap and not
+# its own share: the seats run against one usage counter, so what the Lead may
+# spend includes everything it dispatches.
+SHIFT_BUDGETS = {"lead": 60, "triage": 20, "resolver": 12}
 CONTROL_URL = "SHIFT_CONTROL_URL"
 DEFAULT_CONTROL = "http://127.0.0.1:8000"
 WORLD_URL = "SHIFT_WORLD_URL"
@@ -177,6 +183,36 @@ def run_arm(
     return DutyRun(run, arm=arm, model=name or _model_name(model))
 
 
+def _seat_scripts() -> dict[str, Any]:
+    """What drives each seat offline, so no unasked-for run reaches a paid one."""
+    from shift.duty.scripted.models import (
+        LEAD_WORKS_THE_SHIFT,
+        RESOLVER_APPLIES,
+        TRIAGE_READS_AND_AFFIRMS,
+    )
+
+    return {
+        "lead": LEAD_WORKS_THE_SHIFT,
+        "triage": TRIAGE_READS_AND_AFFIRMS,
+        "resolver": RESOLVER_APPLIES,
+    }
+
+
+def _scripted_for(incident_id: str, arm: Arm) -> Any:
+    """What drives one incident offline, whichever entry point asked for it.
+
+    The baseline needs its own script for the second incident, where acting on
+    the board is the wrong move; the Lead recalls the note first and needs no
+    special case. One incident and a whole day read this, so a case worked alone
+    is the same case.
+    """
+    from shift.duty.scripted.models import CAREFUL, LEAD_WORKS_THE_SHIFT, MEASURES_AND_CORRECTS
+
+    if arm == HARNESS:
+        return LEAD_WORKS_THE_SHIFT
+    return MEASURES_AND_CORRECTS if incident_id == "inc-2-inherited-note" else CAREFUL
+
+
 def _case_id(case: str | Path) -> str:
     """The incident id, from the case the run was pointed at.
 
@@ -284,13 +320,22 @@ def head_commit() -> str:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    from contextlib import ExitStack
+
+    from shift.operator.seats import driven_by
+
     arguments = _parse(argv)
     # Here and not in `run_arm`: the suite instruments itself per test, and a
     # runner that instrumented on import would have every test in the process
     # exporting into whichever provider was built first.
     instrument_agents("operator")
     if arguments.shift:
-        day = run_shift(arguments.shift, arm=arguments.arm, out=arguments.out)
+        day = run_shift(
+            arguments.shift,
+            arm=arguments.arm,
+            out=arguments.out,
+            model=_paid_model(arguments.arm) if arguments.live else None,
+        )
         for record in day.incidents:
             print(f"  {record.incident_id} {record.arm}: {_verdict(record)}")
         print(f"{day.shift_id} {day.arm}: {len(day.incidents)} incident(s)")
@@ -305,41 +350,43 @@ def main(argv: Sequence[str] | None = None) -> int:
     # `--live` says what drives the arm. The environment says where the world
     # is. A scripted arm against a containerised world proves the network
     # without a key and without spending anything.
-    if arguments.live:
-        model: Any = default_model()
-        # Before anything is opened. A run refused after the world is up has
-        # already cost a container and a wrong impression of what works.
-        require_api_key(model)
-    else:
-        from shift.duty.scripted.models import CAREFUL
+    with ExitStack() as stack:
+        if arguments.live:
+            model: Any = _paid_model(arguments.arm)
+        else:
+            model = _scripted_for(arguments.incident or arguments.resume or "", arguments.arm)
+            if arguments.arm == HARNESS:
+                # The Lead builds its specialists from the seat map, so a
+                # scripted top-level model is not a scripted run: undriven,
+                # the first dispatch reaches for a paid one. `--live` is meant
+                # to be the only way to spend.
+                stack.enter_context(driven_by(_seat_scripts()))
 
-        model = CAREFUL
+        endpoints = endpoints_for()
+        if arguments.resume:
+            # Only remote. In one process there is nothing to resume: the world
+            # and the operator died together, and an incident that outlived
+            # neither of them is not the situation this answers.
+            if not endpoints:
+                raise SystemExit("--resume needs a world to re-attach to; set SHIFT_GATEWAY_URL")
+            record = resume(
+                arguments.resume,
+                arm=arguments.arm,
+                model=model,
+                endpoints=endpoints,
+                run_id=where.name,
+            )
+            written = _write(record, where)
+            print(f"{record.incident_id} {record.arm}: resumed, {_verdict(record)} -> {written}")
+            return 0
 
-    endpoints = endpoints_for()
-    if arguments.resume:
-        # Only remote. In one process there is nothing to resume: the world
-        # and the operator died together, and an incident that outlived
-        # neither of them is not the situation this answers.
-        if not endpoints:
-            raise SystemExit("--resume needs a world to re-attach to; set SHIFT_GATEWAY_URL")
-        record = resume(
-            arguments.resume,
-            arm=arguments.arm,
-            model=model,
-            endpoints=endpoints,
-            run_id=where.name,
-        )
-        written = _write(record, where)
-        print(f"{record.incident_id} {record.arm}: resumed, {_verdict(record)} -> {written}")
-        return 0
-
-    assert case is not None
-    if endpoints:
-        record = run_remote(
-            case, arm=arguments.arm, model=model, endpoints=endpoints, run_id=where.name
-        )
-    else:
-        record = run_arm(case, model=model, arm=arguments.arm, run_id=where.name).record()
+        assert case is not None
+        if endpoints:
+            record = run_remote(
+                case, arm=arguments.arm, model=model, endpoints=endpoints, run_id=where.name
+            )
+        else:
+            record = run_arm(case, model=model, arm=arguments.arm, run_id=where.name).record()
 
     written = _write(record, where)
     print(f"{record.incident_id} {record.arm}: {_verdict(record)} -> {written}")
@@ -352,8 +399,15 @@ def run_shift(
     arm: Arm = "baseline",
     out: str | Path | None = None,
     scripts: dict[str, Any] | None = None,
+    model: Any = None,
 ) -> ShiftRecord:
-    """A whole day offline: each incident in order, over one memory.
+    """A whole day: each incident in order, over one memory.
+
+    `model` is what drives it. Left unset the day is scripted, which is what
+    the suite and a container run want. Given one, it drives every incident and
+    the seats build on their own map rather than on the offline scripts — the
+    four paid shifts the deliverable promises are this, and they were
+    unreachable while the models were chosen in here.
 
     `Shift` decides the order and owns the store; `run_arm` does the work and
     is pointed at that store, which is the whole of what the incidents share.
@@ -374,7 +428,9 @@ def run_shift(
     break the byte comparison that is this suite's whole point, and it would
     mean nothing to a reader holding the directory somewhere else.
     """
-    from shift.duty.scripted.models import CAREFUL, MEASURES_AND_CORRECTS
+    from contextlib import ExitStack
+
+    from shift.operator.seats import driven_by
 
     where = _destination(out)
 
@@ -389,24 +445,45 @@ def run_shift(
     # What drives each incident offline. A day of `CAREFUL` would have the
     # second one believing the note, because reading the board and acting on
     # it is exactly the wrong move there.
-    driving = {"inc-2-inherited-note": MEASURES_AND_CORRECTS, **(scripts or {})}
+    # One policy for the whole day on the orchestrated arm. The baseline needs
+    # a different script for the second incident, because reading the board and
+    # acting on it is exactly the wrong move there; the Lead gets there by
+    # recalling the note first, so it needs no special case.
+    #
+    # A paid day takes none of it: the model decides what to do, which is the
+    # thing being measured. `scripts` still wins where a caller named one,
+    # because that is how a test asks for an incident that goes badly.
+    paid = model is not None
+    driving: dict[str, Any] = dict(scripts or {})
 
     records: list[IncidentRecord] = []
     snapshots: list[str] = []
-    for position, incident_id in enumerate(day.incidents, start=1):
-        run = run_arm(
-            day.case_path(incident_id),
-            model=driving.get(incident_id, CAREFUL),
-            arm=arm,
-            memory_path=day.memory.path,
-            role=day.role,
-            shift_id=day.id,
-            run_id=where.name,
-        )
-        record = run.record()
-        records.append(record)
-        (where / record.filename).write_text(record.to_json(), encoding="utf-8")
-        snapshots.append(day.snapshot(position).relative_to(where).as_posix())
+    with ExitStack() as stack:
+        if arm == HARNESS and not paid:
+            # The Lead builds its specialists itself, from the seat map. Left
+            # alone they reach for two paid models and the day dies at the
+            # first dispatch; driven by the baseline's script they reach for
+            # `list_alerts`, which the Lead does not hold.
+            #
+            # Not on a paid day, where reaching for those models is the point.
+            stack.enter_context(driven_by(_seat_scripts()))
+        for position, incident_id in enumerate(day.incidents, start=1):
+            default = model if paid else _scripted_for(incident_id, arm)
+            run = run_arm(
+                day.case_path(incident_id),
+                model=driving.get(incident_id, default),
+                arm=arm,
+                name=None if paid else SCRIPTED,
+                max_requests=SHIFT_BUDGETS if arm == HARNESS else MAX_REQUESTS,
+                memory_path=day.memory.path,
+                role=day.role,
+                shift_id=day.id,
+                run_id=where.name,
+            )
+            record = run.record()
+            records.append(record)
+            (where / record.filename).write_text(record.to_json(), encoding="utf-8")
+            snapshots.append(day.snapshot(position).relative_to(where).as_posix())
 
     written = ShiftRecord(
         shift_id=day.id,
@@ -598,6 +675,28 @@ def _drive(
         "input_tokens": sum(message.usage.input_tokens for message in responses),
         "cost_usd": 0.0 if _model_name(model) == SCRIPTED else None,
     }
+
+
+def _paid_model(arm: Arm) -> Any:
+    """The model a live run spends on, with every key it needs demanded first.
+
+    Before anything is opened. A run refused after the world is up has already
+    cost a container and a wrong impression of what works.
+
+    `require_seat_keys` as well, on the orchestrated arm. It is the first point
+    where one run can need **two** providers: with the Resolver elsewhere, a
+    preflight that checked only the top-level model passes and the day dies at
+    the first dispatch having already paid for the Lead and Triage. Nothing
+    called it until the shift could be paid for, which is where three incidents
+    of fan-out made it worth the one check.
+    """
+    model = default_model()
+    require_api_key(model)
+    if arm == HARNESS:
+        from shift.operator.seats import require_seat_keys
+
+        require_seat_keys()
+    return model
 
 
 def _destination(out: str | Path | None) -> Path:

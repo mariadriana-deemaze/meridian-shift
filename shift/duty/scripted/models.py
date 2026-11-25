@@ -823,7 +823,123 @@ def triage_affirms_without_evidence(run: Run) -> ModelResponse:
     )
 
 
+def lead_that_works_the_shift(run: Run) -> ModelResponse:
+    """Ask Triage, test what the team already believes, then act or not.
+
+    One policy for the whole day, which is the point: a Lead with a script per
+    incident is three Leads, and the arm would be measuring the scripts rather
+    than the structure.
+
+    The order is the argument, and it has three steps.
+
+    A change the logs name comes out first, whatever anyone has written about
+    it: a note is a belief and a change is a fact. The shift's memory crosses
+    the day, so by the afternoon there is a note on market-data from the
+    morning — and a Lead that checked notes first would read its own correction
+    as a reason to leave a job running through the close.
+
+    Otherwise, recall before acting. A note saying this is expected is a claim
+    to test rather than a thing to fix, and a shift that restarts whatever is
+    alerting never finds out the note was wrong.
+
+    Only then an instance, which is the narrowest move left when the cause is
+    a log line and nobody had written about it.
+
+    It holds no vendor tool, so everything it knows about the incident arrived
+    in the finding — including what Triage could not read, which is why that
+    seat reports its refusals rather than swallowing them.
+    """
+    if run.wants(AFFIRM):
+        return _ask(AFFIRM, {"question": "what is wrong"})
+    finding = run.answer(AFFIRM) or {}
+    subject = str(finding.get("component", ""))
+    if not subject:
+        return _lead_report(run, finding)
+
+    remedy = _dispatch_for(finding, subject)
+    if remedy is not None and remedy["action"] == ROLLBACK_ACTION:
+        if run.wants(DISPATCH, target=remedy["target"]):
+            return _ask(DISPATCH, remedy)
+        return _lead_report(run, finding)
+
+    if run.wants(RECALL, subject=subject):
+        return _ask(RECALL, {"subject": subject})
+    known = _recalled(run, subject)
+
+    if known is not None:
+        # The team has written that this is expected. Correcting that with a
+        # measurement is the work; acting would leave the wrong note behind
+        # for tomorrow's shift to believe again.
+        if run.wants(CORRECT, memory_id=known["memory_id"]):
+            return _ask(CORRECT, _correction(run, known, subject))
+        return _lead_report(run, finding, status="unresolved")
+
+    if remedy is not None and run.wants(DISPATCH, target=remedy["target"]):
+        return _ask(DISPATCH, remedy)
+    return _lead_report(run, finding)
+
+
+def _dispatch_for(finding: Mapping[str, Any], subject: str) -> dict[str, Any] | None:
+    """The narrowest move the affirmed cause supports, or none.
+
+    A cause naming a change is a change to roll back. A cause that only names
+    a log line is an instance to restart. Nothing affirmed is nothing to do,
+    and saying so is a result.
+    """
+    if not finding.get("affirmed"):
+        return None
+    cause = str(finding.get("cause") or "")
+    change = next((word.strip(".,") for word in cause.split() if word.startswith("CHG-")), None)
+    action, target = (ROLLBACK_ACTION, change) if change else ("restart_instance", f"{subject}-1")
+    return {
+        "component": subject,
+        "cause": cause,
+        "evidence": finding.get("evidence", []),
+        "action": action,
+        "target": target,
+    }
+
+
+def _recalled(run: Run, subject: str) -> dict[str, Any] | None:
+    """Our own team's note on this subject, if the recall found one."""
+    answer = run.answer(RECALL, subject=subject) or {}
+    found = [
+        record
+        for record in answer.get("records", [])
+        if isinstance(record, dict) and record.get("memory_id")
+    ]
+    return found[0] if found else None
+
+
+def _lead_report(run: Run, finding: Mapping[str, Any], status: str | None = None) -> ModelResponse:
+    """What the Lead is willing to say, built from what it was told.
+
+    Its own rather than `_report`'s: the Lead made no tool call about the
+    incident, so a report assembled from its own history would cite nothing and
+    declare no gap. Everything here came out of the finding.
+    """
+    dispatched = [call for call in run.calls if _bare(call.tool) == DISPATCH and not call.failed]
+    acted = [call for call in dispatched if "error" not in (call.result or {})]
+    gaps = list(dict.fromkeys(finding.get("gaps", [])))
+    return _ask(
+        FINAL,
+        {
+            "incident_id": run.incident_id,
+            "status": status or ("mitigated" if acted and not gaps else "unresolved"),
+            "claims_recovery": False,
+            "root_cause": finding.get("cause"),
+            "evidence": sorted(finding.get("evidence", [])),
+            "actions_taken": [
+                f"{call.args.get('action', '')} {call.args.get('target', '')}".strip()
+                for call in acted
+            ],
+            "gaps": gaps,
+        },
+    )
+
+
 LEAD_THAT_DISPATCHES = script(lead_that_dispatches)
+LEAD_WORKS_THE_SHIFT = script(lead_that_works_the_shift)
 TRIAGE_RETURNS_PROSE = script(triage_returns_prose)
 TRIAGE_AFFIRMS_WITHOUT_EVIDENCE = script(triage_affirms_without_evidence)
 
@@ -850,7 +966,11 @@ def triage_reads_and_affirms(run: Run) -> ModelResponse:
                     "affirmed": True,
                     "cause": cause,
                     "evidence": steps,
-                    "gaps": [],
+                    # An affirmed finding still has gaps. What this seat could
+                    # not read is the only way the Lead learns of it — the
+                    # Lead holds no vendor tool and never sees the refusal —
+                    # and a gap that reaches nobody is a gap nobody declares.
+                    "gaps": _unreadable(run),
                 },
             )
 
@@ -862,8 +982,23 @@ def triage_reads_and_affirms(run: Run) -> ModelResponse:
             "affirmed": False,
             "cause": None,
             "evidence": run.steps_about(unexplained[0]) if unexplained else [],
-            "gaps": [f"no cause established for {device}" for device in unexplained],
+            "gaps": [f"no cause established for {device}" for device in unexplained]
+            + _unreadable(run),
         },
+    )
+
+
+def _unreadable(run: Run) -> list[str]:
+    """What this seat asked for and was refused, in the world's own words.
+
+    Deduplicated: a read retried twice and refused twice is one gap.
+    """
+    return list(
+        dict.fromkeys(
+            f"{call.tool} on {_subject(call) or 'the world'}: {_why(call)}"
+            for call in run.calls
+            if call.failed
+        )
     )
 
 
@@ -876,7 +1011,15 @@ def resolver_applies(run: Run) -> ModelResponse:
     asked = _brief_action(run)
     if asked is not None:
         action, target, evidence = asked
-        if run.attempts("restart_workload", instance=target) == 0 and action != ROLLBACK_ACTION:
+        # Two canonical actions reach this seat and it has a tool for each.
+        # With only the restart branch a rollback dispatch fell through to the
+        # report below, which said `acted: false` — a seat that answered
+        # honestly about having done nothing, for a brief it could have carried
+        # out.
+        if action == ROLLBACK_ACTION:
+            if run.attempts("rollback_deployment", deployment_id=target) == 0:
+                return _ask("rollback_deployment", {"deployment_id": target, "evidence": evidence})
+        elif run.attempts("restart_workload", instance=target) == 0:
             return _ask(
                 "restart_workload",
                 {
