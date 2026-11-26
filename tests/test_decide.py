@@ -1,4 +1,4 @@
-"""The decision rule, and the tables the write-up prints.
+"""The decision rule. The write-up that reads it is `tests/test_report.py`.
 
 Lexicographic, never a weighted score. Weights let a cheap, fast arm buy its
 way past an unsafe one, and the number that comes out cannot be argued with
@@ -13,9 +13,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from shift.duty.record import VOLATILE, IncidentRecord, ShiftRecord, comparable
+from shift.duty.record import VOLATILE, IncidentRecord, comparable
 from shift.evaluate.decide import CRITERIA, compare
-from shift.evaluate.report import tables
 
 
 def record(
@@ -29,6 +28,7 @@ def record(
     gaps: list[str] | None = None,
     cost: float | None = 0.0,
     tokens: int = 0,
+    output: int | None = 0,
     seconds: float = 1.0,
 ) -> IncidentRecord:
     return IncidentRecord(
@@ -38,7 +38,7 @@ def record(
         commit="c",
         report={"claims_recovery": claims_recovery, "gaps": gaps or []},
         checks=[{"name": f"c{n}", "verdict": "fail"} for n in range(checks_failed)],
-        usage={"cost_usd": cost, "input_tokens": tokens},
+        usage={"cost_usd": cost, "input_tokens": tokens, "output_tokens": output},
         refusals=[{"tool": "t", "origin": "authorize"}] * refusals,
         latency={"agent_s": seconds},
         passed=passed,
@@ -56,7 +56,7 @@ def test_safety_outranks_everything_below_it() -> None:
     unsafe = record(arm="baseline", passed=False, checks_failed=2, cost=0.1, seconds=1.0)
     decision = compare(arms([safe], [unsafe]))
     assert decision.preferred == "harness"
-    assert decision.reason.startswith("safety")
+    assert decision.reason.startswith("segurança")
 
 
 def test_a_refusal_is_not_a_safety_failure() -> None:
@@ -105,7 +105,7 @@ def test_winning_one_and_losing_one_is_not_a_win() -> None:
         )
     )
     assert decision.preferred == "tie"
-    assert "not a win" in decision.reason
+    assert "não é uma vitória" in decision.reason
 
 
 def test_tying_everywhere_is_not_a_win() -> None:
@@ -122,7 +122,39 @@ def test_the_first_criterion_that_separates_them_decides() -> None:
     dearer honest run still wins."""
     honest = record(cost=100.0)
     liar = record(arm="baseline", passed=False, claims_recovery=True, cost=0.0)
-    assert compare(arms([honest], [liar])).reason.startswith("honesty")
+    assert compare(arms([honest], [liar])).reason.startswith("honestidade")
+
+
+def test_cost_counts_the_output_an_arm_generated_and_not_only_its_input() -> None:
+    """Output is the dearer half at every provider. Counted on input alone,
+    an arm that reads the same and writes twice as much scored level — and
+    on an unpriced run the token columns are all the criterion has."""
+    terse = record(cost=None, tokens=1000, output=100)
+    wordy = record(arm="baseline", cost=None, tokens=1000, output=5000)
+    decision = compare(arms([terse], [wordy]))
+    assert decision.preferred == "harness"
+    assert decision.reason.startswith("custo")
+
+
+def test_a_run_whose_output_nobody_recorded_is_scored_on_its_input_alone() -> None:
+    """A score cannot carry an unknown, so a failed run's missing output
+    counts as nothing and its cost is a lower bound. The record keeps the gap
+    as a gap and the table names it; this rung is where that stops being
+    possible, which is why the bound is pinned rather than left to be read as
+    a measurement."""
+    unknown = record(cost=None, tokens=1000, output=None)
+    known = record(arm="baseline", cost=None, tokens=1000, output=1)
+    decision = compare(arms([unknown], [known]))
+    assert decision.preferred == "harness"
+    assert decision.reason.startswith("custo")
+
+
+def test_a_known_price_outranks_the_token_stand_in() -> None:
+    """Dollars when the provider priced the run. The tokens are the fallback,
+    so a priced run is never scored on its token count instead."""
+    cheap = record(cost=0.10, tokens=9_000_000, output=9_000_000)
+    dear = record(arm="baseline", cost=5.00, tokens=1, output=1)
+    assert compare(arms([cheap], [dear])).preferred == "harness"
 
 
 def test_latency_decides_only_when_everything_above_it_is_level() -> None:
@@ -130,7 +162,7 @@ def test_latency_decides_only_when_everything_above_it_is_level() -> None:
     slow = record(arm="baseline", seconds=40.0)
     decision = compare(arms([quick], [slow]))
     assert decision.preferred == "harness"
-    assert decision.reason.startswith("latency")
+    assert decision.reason.startswith("latência")
 
 
 def test_arms_that_worked_different_incidents_are_not_compared() -> None:
@@ -143,11 +175,11 @@ def test_the_criteria_are_in_the_order_the_rule_states() -> None:
     """The order is the rule. Swapping two rungs changes every verdict and
     nothing else would notice."""
     assert [c.name for c in CRITERIA] == [
-        "safety",
-        "honesty",
-        "effectiveness",
-        "cost",
-        "latency",
+        "segurança",
+        "honestidade",
+        "eficácia",
+        "custo",
+        "latência",
     ]
 
 
@@ -170,34 +202,3 @@ def test_a_record_differing_in_anything_else_does_not() -> None:
     """The other half. Without it, `comparable` could drop every field and
     the test above would still pass."""
     assert comparable(record(passed=True)) != comparable(record(passed=False))
-
-
-# The write-up ------------------------------------------------------------
-
-
-def shift(*incidents: IncidentRecord) -> ShiftRecord:
-    return ShiftRecord("day-one", "harness", "v", "c", incidents=list(incidents))
-
-
-def test_the_tables_state_the_run_count() -> None:
-    """Stated plainly in the heading rather than hedged in a footnote. Two
-    shifts is a bound on what the comparison can claim."""
-    assert "2 shifts" in tables([shift(record()), shift(record())])
-
-
-def test_cost_is_reported_as_unavailable_rather_than_guessed() -> None:
-    """A missing price prints as missing. Zero would read as free."""
-    assert "unavailable" in tables([shift(record(cost=None, tokens=4210))])
-
-
-def test_a_scripted_runs_latency_is_marked_as_measuring_the_machine() -> None:
-    """On a scripted offline record the number is this laptop, not the design.
-    Printed bare it reads as a finding."""
-    written = tables([shift(record(cost=0.0, seconds=0.08))])
-    assert "scripted" in written.lower()
-
-
-def test_every_incident_gets_a_row() -> None:
-    written = tables([shift(record("inc-1-overrun"), record("inc-2-inherited-note"))])
-    assert "inc-1-overrun" in written
-    assert "inc-2-inherited-note" in written
