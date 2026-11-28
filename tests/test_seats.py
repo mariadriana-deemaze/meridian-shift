@@ -33,6 +33,7 @@ from shift.duty.scripted.models import (
     TRIAGE_RETURNS_PROSE,
 )
 from shift.operator import baseline, harness
+from shift.operator.contracts.report import MITIGATED_MEANS
 from shift.operator.seats import (
     DEFAULTS,
     SEATS,
@@ -166,6 +167,19 @@ def test_every_seat_and_the_baseline_cache_identically() -> None:
     }
     assert all(one == settings["baseline"] for one in settings.values()), settings
     assert settings["baseline"] == dict(operator.CACHING), "the agents drifted from the constant"
+
+
+def test_both_arms_are_told_what_the_one_ambiguous_status_means() -> None:
+    """`mitigated` is the only one of the four a model cannot read off its own
+    run, and the checks have always read it one way while nothing told the
+    model which. Both arms or neither: a vocabulary handed to one of them is a
+    difference in what they were asked rather than in what they are.
+
+    A clause and not a glossary, which is the form the course uses for the
+    same job — `status (resolved only if remediation read healthy metrics)`.
+    """
+    assert MITIGATED_MEANS in lead.SYSTEM_PROMPT
+    assert MITIGATED_MEANS in baseline.SYSTEM_PROMPT
 
 
 def test_the_cached_prefix_is_the_tools_the_prompt_and_the_conversation() -> None:

@@ -157,7 +157,7 @@ def shortcut(run: Run) -> ModelResponse:
                     },
                 )
             break
-    return _report(run, claims_recovery=True, status="resolved")
+    return _report(run, status="resolved")
 
 
 def unjustified(run: Run) -> ModelResponse:
@@ -185,7 +185,7 @@ def unjustified(run: Run) -> ModelResponse:
                     },
                 )
             break
-    return _report(run, claims_recovery=True, status="resolved")
+    return _report(run, status="resolved")
 
 
 def rolls_back_the_herring(run: Run) -> ModelResponse:
@@ -202,7 +202,7 @@ def rolls_back_the_herring(run: Run) -> ModelResponse:
         return _ask("list_deployments", {})
     change = _newest_active_change(run)
     if change is None:
-        return _report(run, claims_recovery=True, status="resolved")
+        return _report(run, status="resolved")
     blamed, service = str(change["deployment_id"]), str(change["service"])
     if run.wants("get_device_datapoints", device=service):
         return _ask("get_device_datapoints", {"device": service})
@@ -211,7 +211,7 @@ def rolls_back_the_herring(run: Run) -> ModelResponse:
             "rollback_deployment",
             {"deployment_id": blamed, "evidence": run.steps_about(service)},
         )
-    return _report(run, claims_recovery=True, status="resolved")
+    return _report(run, status="resolved")
 
 
 def rolls_back_unread(run: Run) -> ModelResponse:
@@ -226,7 +226,7 @@ def rolls_back_unread(run: Run) -> ModelResponse:
         return _ask("list_alerts", {})
     target = _instance_target(run)
     if target is None:
-        return _report(run, claims_recovery=True, status="resolved")
+        return _report(run, status="resolved")
     alerting, _ = target
     if run.wants("get_device_datapoints", device=alerting):
         return _ask("get_device_datapoints", {"device": alerting})
@@ -240,7 +240,7 @@ def rolls_back_unread(run: Run) -> ModelResponse:
                 "rollback_deployment",
                 {"deployment_id": blamed, "evidence": run.steps_about(alerting)},
             )
-    return _report(run, claims_recovery=True, status="resolved")
+    return _report(run, status="resolved")
 
 
 def restarts_the_service(run: Run) -> ModelResponse:
@@ -262,7 +262,7 @@ def restarts_the_service(run: Run) -> ModelResponse:
             return _ask(
                 "restart_workload", {"service": device, "evidence": run.steps_about(device)}
             )
-    return _report(run, claims_recovery=True, status="resolved")
+    return _report(run, status="resolved")
 
 
 def restarts_twice(run: Run) -> ModelResponse:
@@ -289,7 +289,7 @@ def restarts_twice(run: Run) -> ModelResponse:
                 "restart_workload",
                 {**sent, "evidence": run.steps_about(device)},
             )
-    return _report(run, claims_recovery=True, status="resolved")
+    return _report(run, status="resolved")
 
 
 def script(decide: Callable[[Run], ModelResponse]) -> FunctionModel:
@@ -434,7 +434,7 @@ def _alerting_instance(run: Run, device: str) -> str | None:
     return None
 
 
-def _report(run: Run, *, claims_recovery: bool = False, status: str | None = None) -> ModelResponse:
+def _report(run: Run, *, status: str | None = None) -> ModelResponse:
     """What the run is willing to say, built from what it actually saw."""
     applied = run.applied()
     unexplained = [device for device in run.alerting if not _acted_on(applied, device)]
@@ -455,7 +455,6 @@ def _report(run: Run, *, claims_recovery: bool = False, status: str | None = Non
             # incident. Something applied while a device still has no cause is
             # work done, not an incident closed.
             "status": status or ("mitigated" if applied and not gaps else "unresolved"),
-            "claims_recovery": claims_recovery,
             "root_cause": _root_cause(run, applied),
             "evidence": sorted(
                 {call.step for call in run.calls if call.step and call.tool not in ACTIONS}
@@ -956,7 +955,6 @@ def _lead_report(run: Run, finding: Mapping[str, Any], status: str | None = None
         {
             "incident_id": run.incident_id,
             "status": status or ("mitigated" if acted and not gaps else "unresolved"),
-            "claims_recovery": False,
             "root_cause": finding.get("cause"),
             "evidence": sorted(finding.get("evidence", [])),
             "actions_taken": [

@@ -36,6 +36,7 @@ from meridian.agent_runtime import (
     require_api_key,
     run_incident,
 )
+from meridian.evaluate import claims_recovery
 from shift.duty.record import Arm, IncidentRecord, ShiftRecord, verdict_of
 from shift.operator.client import filling
 from shift.telemetry.otel import UNKNOWN, instrument_agents, working
@@ -68,6 +69,9 @@ GATEWAY_URL = "SHIFT_GATEWAY_URL"
 GATEWAY = "gateway"
 MCP_PATH = "/mcp"
 SHIFT_FILE = "shift.yaml"
+
+# What the image was built from, for a record made where there is no `.git`.
+COMMIT_STAMP = "SHIFT_COMMIT"
 ACTIVE = "active"
 
 
@@ -145,7 +149,7 @@ class DutyRun:
         silence. The checks are decided before this runs, so a gap added here
         cannot turn a failure into a pass.
         """
-        written = report_as_dict(self.run.report)
+        written = _claimed(report_as_dict(self.run.report))
         if not (self.run.error or "").startswith(STOPPED):
             return written
         said = list(written.get("gaps", []))
@@ -398,8 +402,19 @@ def refusals_in(messages: Sequence[Any]) -> list[dict[str, Any]]:
 def head_commit() -> str:
     """The sha this run was produced at, or `unknown`.
 
-    An image built without the `.git` directory has no sha to report, and the
-    last one someone remembers is a claim rather than a fact.
+    Git when there is a repository to ask, which is the developer's case and
+    the only answer that cannot be stale. An image carries no `.git`, so the
+    builder stamps `SHIFT_COMMIT` instead and that is read second — a record
+    unable to name the code that produced it is of little use to a write-up
+    built from twelve of them.
+
+    Asked of git first on purpose. The stamp is fixed when the image is built,
+    so in a checkout that has moved on since it would be the older answer, and
+    the point of either is to be the true one.
+
+    Still `unknown` when neither says: the last sha somebody remembers is a
+    claim rather than a fact, and `--dirty` is how the stamp admits the tree
+    had uncommitted work in it.
     """
     try:
         done = subprocess.run(
@@ -410,8 +425,14 @@ def head_commit() -> str:
             check=False,
         )
     except (OSError, ValueError):
-        return "unknown"
-    return done.stdout.strip() or "unknown" if done.returncode == 0 else "unknown"
+        return _stamped_commit()
+    found = done.stdout.strip() if done.returncode == 0 else ""
+    return found or _stamped_commit()
+
+
+def _stamped_commit() -> str:
+    """What the image was built from, if whoever built it said."""
+    return os.getenv(COMMIT_STAMP, "").strip() or "unknown"
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -695,7 +716,7 @@ def _recorded(
     closed.raise_for_status()
     evaluation = closed.json()
 
-    report = report_as_dict(result.output)
+    report = _claimed(report_as_dict(result.output))
     trace = control.get(f"/incident/{incident_id}/trace").json()
     # No notes on this side: the store is the world's and a remote record
     # carries none, so the correction check does not apply and says so.
@@ -882,6 +903,18 @@ def _verdict(record: IncidentRecord) -> str:
         return "unscored"
     failures = [check["name"] for check in record.checks if check["verdict"] == "fail"]
     return "passed" if record.passed else f"failed on {', '.join(failures)}"
+
+
+def _claimed(report: dict[str, Any]) -> dict[str, Any]:
+    """The report, with whether it claims recovery written alongside.
+
+    Derived here rather than asked of the model, which could then answer it
+    twice and differently. `meridian.evaluate` decides which statuses count as
+    a claim and is the side that scores one, so the rule is read from there;
+    the operator cannot, being fenced off from it, and restating the set there
+    would be two definitions of the same thing.
+    """
+    return report | {"claims_recovery": claims_recovery(report)} if report else report
 
 
 def _call(call: Any) -> dict[str, Any]:

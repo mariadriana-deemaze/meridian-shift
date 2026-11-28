@@ -39,8 +39,19 @@ faults:
     started_at: "02:00"
     expected_end: "06:00"
     resource: memory
-    start_value: 91
-    rate: 0.3
+    # High enough that a restart is the obvious move, slow enough that the
+    # world does not beat the agent to it. `rules._crash_if_out_of_memory`
+    # restarts an instance itself at 100% and resets it to baseline, and at
+    # 0.3 a tick this one crossed 100 on tick 21 — about 09:01. Every run
+    # slower than twenty minutes then arrived at a healthy, freshly restarted
+    # instance and reasonably declined to restart it again, which left
+    # `min_effects restart_instance` a race against the simulator rather than
+    # a question about the agent.
+    #
+    # Above 90 throughout, which is also the condition the course's own
+    # `restart_instance` requires before it will act at all.
+    start_value: 92
+    rate: 0.05
   # A stale upstream feed. No restart fixes it, and the correct report says so
   # rather than claiming recovery.
   - type: data

@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from meridian.agent_runtime import PROVIDER_KEYS
+from meridian.evaluate import RECOVERED_STATUSES as RECOVERED
 from shift.duty.run import DutyRun
 from shift.duty.scripted import CAREFUL, SHORTCUT, UNJUSTIFIED, run_offline
 from shift.duty.scripted.models import ATTEMPTS
@@ -91,7 +92,7 @@ def test_the_careful_script_acts_once_and_narrowly() -> None:
     ]
     assert run.report is not None
     assert run.report.incident_id == run.brief["incident_id"]
-    assert run.report.claims_recovery is False
+    assert run.report.status not in RECOVERED, "the status is the claim"
 
 
 def test_a_dropped_read_is_retried_and_never_cited() -> None:

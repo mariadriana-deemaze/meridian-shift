@@ -87,3 +87,15 @@ def test_every_origin_the_controls_use_is_spellable() -> None:
     distinguishable from a gateway refusal (`plan.md` §7.5)."""
     for origin in ("contract", "justified", "authorize", "gateway", "server"):
         assert Verdict(allowed=False, origin=origin, reason="x").origin == origin
+
+
+def test_a_report_is_not_asked_whether_it_claims_recovery() -> None:
+    """The status is the claim, and it is the only place the claim is made.
+
+    Asked for both, a report can hold two answers and disagree with itself: a
+    paid run said `status: resolved` with `claims_recovery: false` and meant
+    the second, while everything that scores a run reads the first. Absent
+    from the schema, the contradiction cannot be written down.
+    """
+    assert "claims_recovery" not in IncidentReport.model_fields
+    assert "status" in IncidentReport.model_fields

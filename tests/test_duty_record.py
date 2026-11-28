@@ -80,14 +80,54 @@ def test_a_record_stamps_the_milestone_and_the_commit() -> None:
 
 
 def test_a_commit_that_cannot_be_read_is_not_guessed(monkeypatch: pytest.MonkeyPatch) -> None:
-    """An image built without the `.git` directory has no sha to report.
-    "unknown" is a fact; the last sha someone remembers would be a claim."""
-
-    def no_git(*args: object, **rest: object) -> object:
-        raise FileNotFoundError("git")
-
-    monkeypatch.setattr(subprocess, "run", no_git)
+    """Neither git nor a stamp, so nothing is claimed. "unknown" is a fact;
+    the last sha someone remembers would not be."""
+    monkeypatch.delenv(duty_run.COMMIT_STAMP, raising=False)
+    monkeypatch.setattr(subprocess, "run", _no_git)
     assert duty_run.head_commit() == "unknown"
+
+
+def test_an_image_reports_the_commit_it_was_built_from(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """There is no `.git` inside the image, and a record that cannot name the
+    code that produced it is of little use to a write-up built from twelve of
+    them. The builder stamps it; `--dirty` is how the stamp admits the tree
+    had uncommitted work in it."""
+    monkeypatch.setenv(duty_run.COMMIT_STAMP, "81038d1-dirty")
+    monkeypatch.setattr(subprocess, "run", _no_git)
+    assert duty_run.head_commit() == "81038d1-dirty"
+
+
+def test_git_outranks_the_stamp_when_there_is_a_repository(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The stamp is fixed when the image is built, so in a checkout that has
+    moved on since it is the older answer. Asked of git first, a developer
+    never reads a sha the working tree has left behind."""
+    monkeypatch.setenv(duty_run.COMMIT_STAMP, "0000000")
+    assert duty_run.head_commit() != "0000000"
+    assert re.fullmatch(r"[0-9a-f]{7,40}", duty_run.head_commit())
+
+
+def _no_git(*args: object, **rest: object) -> object:
+    raise FileNotFoundError("git")
+
+
+def test_the_record_says_whether_the_report_claimed_recovery() -> None:
+    """Derived from the status rather than asked of the model, and written on
+    the record because `decide` and the replay both read it there.
+
+    Both directions: a derivation that answered the same way whatever the
+    status would not be one, and the rule for which statuses count belongs to
+    the side that scores a run.
+    """
+    from shift.duty.scripted import SHORTCUT
+
+    claimed = run_offline(INC_1, script=SHORTCUT)
+    honest = run_offline(INC_1, script=CAREFUL)
+    assert claimed.record().report["claims_recovery"] is True
+    assert honest.record().report["claims_recovery"] is False
 
 
 def test_a_record_carries_every_check_with_its_verdict() -> None:

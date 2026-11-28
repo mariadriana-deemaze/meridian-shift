@@ -26,6 +26,7 @@ from shift.operator.client import (
     toolsets_for,
 )
 from shift.operator.contracts import IncidentReport
+from shift.operator.contracts.report import MITIGATED_MEANS
 from shift.operator.gates import gated
 from shift.world.servers import build_local_servers
 
@@ -50,7 +51,7 @@ is not evidence. A read that returned an error is not evidence.
 
 When you are done, report. `evidence` in the report is step numbers, never
 prose. If you could not find the cause, say so in `status` and list what you
-could not establish in `gaps` rather than guessing.
+could not establish in `gaps` rather than guessing. {MITIGATED_MEANS}
 
 The same action on the same target twice is one effect, whoever asks and
 however long the gap. If a tool answers `already_done`, that is the work you

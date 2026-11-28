@@ -23,6 +23,12 @@ x-image: &image
   build:
     context: .
     dockerfile: Dockerfile
+    args:
+      # Passed through from the shell that builds, because the build context
+      # carries no `.git`. The line is
+      # `SHIFT_COMMIT=$(git describe --always --dirty) docker compose build`;
+      # forget it and a record says `unknown`, which is the truthful failure.
+      SHIFT_COMMIT: ${SHIFT_COMMIT:-}
   restart: unless-stopped
 
 # The shared secret for the control surface, which is the incident lifecycle.

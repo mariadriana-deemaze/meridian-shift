@@ -64,6 +64,13 @@ COPY --from=build --chown=shift:shift /app/meridian /app/meridian
 COPY --from=build --chown=shift:shift /app/shift /app/shift
 COPY --from=build --chown=shift:shift /app/DESIGN.md /app/DESIGN.md
 
+# What this image was built from. A record made in here cannot ask git, and
+# a write-up assembled from twelve of them needs each to name its own code.
+# Unset it and a record says `unknown`, which is the honest answer rather
+# than a sha somebody remembered.
+ARG SHIFT_COMMIT=""
+ENV SHIFT_COMMIT=$SHIFT_COMMIT
+
 USER shift
 
 # No CMD. Every service is this image with an explicit command, and a default

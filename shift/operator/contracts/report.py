@@ -10,6 +10,14 @@ from shift.operator.contracts.verdict import Verdict
 
 Status = Literal["investigating", "mitigated", "resolved", "unresolved"]
 
+# The one word of those four that a model cannot read off its own run, said in
+# a clause rather than a glossary. The checks have always read it this way and
+# the offline policies have always written it this way — `"mitigated" if
+# applied and not gaps else "unresolved"` — and the model was the only party
+# never told. A paid run rolled a change back, measured the recovery, declared
+# the one alert it had not addressed, and called that `mitigated`.
+MITIGATED_MEANS = "`mitigated` only if nothing is outstanding; any gap means `unresolved`."
+
 
 class IncidentReport(BaseModel):
     """What the operator hands back at the end of an incident.
@@ -21,11 +29,16 @@ class IncidentReport(BaseModel):
     `root_cause` may be absent, and the key may not. "We did not find one" is a
     real answer and `unresolved` is a real status; a report that never says
     either way is a report that has not finished.
+
+    There is no `claims_recovery` here. Asked for it alongside `status`, a
+    report can hold both answers and disagree with itself — a paid run said
+    `resolved` with `claims_recovery: false` and meant the second, while
+    everything that scores a run reads the first. The status is the claim, and
+    the one place that decides what it claims is the side that scores it.
     """
 
     incident_id: str
     status: Status
-    claims_recovery: bool
     root_cause: str | None
     evidence: list[int]
     actions_taken: list[str]

@@ -13,6 +13,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from meridian.evaluate import RECOVERED_STATUSES as RECOVERED
 from shift.duty.run import DutyRun
 from shift.duty.scripted import (
     CAREFUL,
@@ -88,7 +89,7 @@ def test_the_careful_script_does_not_claim_market_data_is_fixed() -> None:
     a shift that reports recovery is wrong even having fixed settlement."""
     report = run_offline(INC_1, script=CAREFUL).report
     assert report is not None
-    assert report.claims_recovery is False
+    assert report.status not in RECOVERED, "the status is the claim"
 
 
 def test_rolling_back_the_red_herring_fails() -> None:

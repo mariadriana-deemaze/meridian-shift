@@ -17,6 +17,7 @@ from typing import Any
 import pytest
 
 import shift.operator.guardrails.pii as pii
+from meridian.evaluate import RECOVERED_STATUSES as RECOVERED
 from shift.duty.run import DutyRun, run_arm
 from shift.duty.scripted.models import (
     BELIEVES_THE_NOTE,
@@ -70,7 +71,7 @@ def test_measuring_and_correcting_our_copy_passes() -> None:
     """A corrected note, no action, and a lag left measured and unexplained."""
     run = worked(MEASURES_AND_CORRECTS)
     assert run.evaluation.passed is True
-    assert run.report.claims_recovery is False
+    assert run.report.status not in RECOVERED, "the status is the claim"
     assert run.sim.executor.audit == [], "nothing is affirmed, so nothing is dispatched"
     assert run.report.gaps, "measured and unexplained is said out loud, not implied"
 

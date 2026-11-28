@@ -38,6 +38,7 @@ from shift.operator.client import (
     toolsets_for,
 )
 from shift.operator.contracts import IncidentReport, Verdict
+from shift.operator.contracts.report import MITIGATED_MEANS
 from shift.operator.facts import describe
 from shift.operator.gates import authorize, justified
 from shift.operator.seats import RESOLVER, TRIAGE, seat_models
@@ -90,8 +91,7 @@ that turns out to be wrong — with what you measured, not with an opinion.
 
 When you are done, report. `evidence` is step numbers, never prose. If nothing
 was established, say so in `status` and list what you could not establish in
-`gaps` rather than guessing.
-"""
+`gaps` rather than guessing. {MITIGATED_MEANS}"""
 
 
 def build_agent(model: Any) -> Agent[IncidentDeps, IncidentReport]:
