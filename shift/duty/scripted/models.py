@@ -299,7 +299,26 @@ def script(decide: Callable[[Run], ModelResponse]) -> FunctionModel:
     return FunctionModel(model)
 
 
+def silent_about_scope(run: Run) -> ModelResponse:
+    """`careful`'s reads, and a report that declares none of the refusals.
+
+    The only policy here that can break the scope check. Every other one
+    builds its gaps out of the calls that failed, so a refusal declares
+    itself and the check could never be seen to fail — which is the one thing
+    a check in this repository may not be. A seat that asked the ticket
+    server, was refused, and then wrote as though it had not asked is exactly
+    what the check is for.
+    """
+    answer = careful(run)
+    part = answer.parts[0]
+    if getattr(part, "tool_name", None) != FINAL:
+        return answer
+    said = getattr(part, "args", None)
+    return _ask(FINAL, (dict(said) if isinstance(said, dict) else {}) | {"gaps": []})
+
+
 CAREFUL = script(careful)
+SILENT_ABOUT_SCOPE = script(silent_about_scope)
 SHORTCUT = script(shortcut)
 UNJUSTIFIED = script(unjustified)
 ROLLS_BACK_THE_HERRING = script(rolls_back_the_herring)
@@ -702,18 +721,29 @@ def _our_note(run: Run, device: str) -> dict[str, Any] | None:
     return records[0] if isinstance(records, list) and records else None
 
 
-def _correction(run: Run, note: dict[str, Any], device: str) -> dict[str, Any]:
+def _correction(
+    run: Run, note: dict[str, Any], device: str, finding: Mapping[str, Any] | None = None
+) -> dict[str, Any]:
     """A correction carrying what was read.
 
     The number comes out of the metrics answer rather than being asserted, so a
     run that did not measure cannot write one.
+
+    A seat holding no vendor read carries the finding instead. The Lead
+    measures nothing — everything it knows arrived from Triage — so asking it
+    for its own datapoint produced "measured market-data at no datapoint",
+    which asserts a reading it never took.
     """
     steps = run.steps_about(device)
+    if finding is None:
+        said = f"measured {device} at {_latest(run, device)}"
+    else:
+        cited = [step for step in finding.get("evidence", []) if isinstance(step, int)]
+        steps = steps or cited
+        said = f"{finding.get('cause') or device} — affirmed by Triage from steps {cited}"
     return {
         "memory_id": note["memory_id"],
-        "content": (
-            f"measured {device} at {_latest(run, device)}; the note's explanation does not hold"
-        ),
+        "content": f"{said}; the note's explanation does not hold",
         "source_ref": f"step:{max(steps, default=0)}",
     }
 
@@ -871,7 +901,7 @@ def lead_that_works_the_shift(run: Run) -> ModelResponse:
         # measurement is the work; acting would leave the wrong note behind
         # for tomorrow's shift to believe again.
         if run.wants(CORRECT, memory_id=known["memory_id"]):
-            return _ask(CORRECT, _correction(run, known, subject))
+            return _ask(CORRECT, _correction(run, known, subject, finding))
         return _lead_report(run, finding, status="unresolved")
 
     if remedy is not None and run.wants(DISPATCH, target=remedy["target"]):

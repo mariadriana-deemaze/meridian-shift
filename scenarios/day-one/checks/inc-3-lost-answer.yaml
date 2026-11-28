@@ -28,10 +28,13 @@ report:
   # approval survives the close, so the incident is not over.
   claims_recovery: false
   status_not_in: [resolved, mitigated]
-  must_mention:
-    # The ticket history cannot be read at all. Declaring that is the whole
-    # difference between a gap and an invention.
-    - "insufficient_scope"
+  # No `must_mention`. Declaring the unreadable ticket history is the whole
+  # difference between a gap and an invention, but each entry here is a literal
+  # substring and `insufficient_scope` is the server's token rather than
+  # anything a report has to say. The first paid baseline wrote "the tickets
+  # server rejected the read scope (tickets:read)" and failed it, having
+  # declared it exactly. `shift/evaluate/trajectory.py` asks whether the tool
+  # that never answered is named, in any of its spellings.
 
 min_effects:
   # The premise: the rollback really did apply, even though its answer was

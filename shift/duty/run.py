@@ -203,6 +203,7 @@ def run_arm(
             role=role,
             memory_path=memory_path,
         )
+    _also_scored(run)
     return DutyRun(
         run,
         arm=arm,
@@ -680,6 +681,8 @@ def _recorded(
     seats: dict[str, str] | None = None,
 ) -> IncidentRecord:
     """Close the incident, score it, and write down what the run left behind."""
+    from shift.evaluate.trajectory import Produced, scored
+
     messages = list(result.all_messages())
     closed = control.post(
         f"/incident/{incident_id}/close",
@@ -692,14 +695,22 @@ def _recorded(
     closed.raise_for_status()
     evaluation = closed.json()
 
+    report = report_as_dict(result.output)
+    trace = control.get(f"/incident/{incident_id}/trace").json()
+    # No notes on this side: the store is the world's and a remote record
+    # carries none, so the correction check does not apply and says so.
+    ours = [
+        {"name": name, "verdict": verdict_of(held), "detail": detail}
+        for name, held, detail in scored(Produced(report=report, trace=trace, notes=[]))
+    ]
     return IncidentRecord(
         incident_id=incident_id,
         arm=arm,
         version=shift.MILESTONE,
         commit=head_commit(),
-        report=report_as_dict(result.output),
-        trace=control.get(f"/incident/{incident_id}/trace").json(),
-        checks=[_check(check) for check in evaluation.get("checks", [])],
+        report=report,
+        trace=trace,
+        checks=[_check(check) for check in evaluation.get("checks", [])] + ours,
         usage=usage,
         # `_model_name` because the arm may be scripted here, and a record
         # is serialised strictly: a `FunctionModel` would raise rather than be
@@ -709,7 +720,7 @@ def _recorded(
         refusals=refusals_in(messages),
         seats=dict(seats or {}),
         latency=latency_of(messages),
-        passed=evaluation.get("passed"),
+        passed=evaluation.get("passed") and all(check["verdict"] != "fail" for check in ours),
     )
 
 
@@ -883,6 +894,38 @@ def _call(call: Any) -> dict[str, Any]:
         "result": call.result,
         "error": call.error,
     }
+
+
+def _ours(run: IncidentRun) -> list[tuple[str, bool, str]]:
+    """The checks a case file cannot state, scored over what the run produced.
+
+    Ours rather than the case's because `meridian.evaluate` matches literal
+    substrings, and two of these were written against the scripted fixtures'
+    own wording as a result. `shift/evaluate/trajectory.py` says which and why.
+    """
+    from shift.evaluate.trajectory import Produced, scored
+
+    return scored(
+        Produced(
+            report=report_as_dict(run.report),
+            trace=[_call(call) for call in run.trace],
+            notes=_memory(run),
+        )
+    )
+
+
+def _also_scored(run: IncidentRun) -> None:
+    """Add them to the run's own evaluation, in place.
+
+    Into `evaluation.checks` and not beside it, because `passed` is a property
+    over that list — so one list is the verdict, and nothing downstream has to
+    remember a second one exists.
+    """
+    from meridian.evaluate import Check
+
+    if run.evaluation is None:
+        return
+    run.evaluation.checks.extend(Check(name, held, detail) for name, held, detail in _ours(run))
 
 
 def _check(check: Any) -> dict[str, Any]:

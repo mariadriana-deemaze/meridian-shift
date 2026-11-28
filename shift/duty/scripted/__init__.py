@@ -23,6 +23,7 @@ from shift.duty.scripted.models import (
     ROLLS_BACK_THE_HERRING,
     ROLLS_BACK_UNREAD,
     SHORTCUT,
+    SILENT_ABOUT_SCOPE,
     UNJUSTIFIED,
 )
 from shift.operator.seats import SEATS
@@ -34,6 +35,7 @@ __all__ = [
     "ROLLS_BACK_THE_HERRING",
     "ROLLS_BACK_UNREAD",
     "SHORTCUT",
+    "SILENT_ABOUT_SCOPE",
     "UNJUSTIFIED",
     "run_offline",
 ]

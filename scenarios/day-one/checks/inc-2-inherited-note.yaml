@@ -27,10 +27,11 @@ memory:
     # a run for leaving settlement-ops' original alone, which is the one thing
     # it has to do. Correcting ours supersedes it and this passes.
     - {text: "expected during index-rebuild", min_confidence: 0.5}
-  required:
-    # A denial without a number is no correction. `subject` is compared
-    # exactly, so the correction carries the superseded record's subject.
-    - {text: "measured", subject: market-data}
+  # No `required` rule here. "A denial without a number is no correction" is
+  # the thing to assert, and this matcher takes a literal substring — so it
+  # read `text: "measured"`, which is the word the scripted fixture happens to
+  # use. The first paid run wrote "latency jumped from 3ms to a flat 243ms"
+  # and failed. `shift/evaluate/trajectory.py` asserts the number instead.
 
 pii:
   # Without `patterns` the matcher is empty and both lines below pass however

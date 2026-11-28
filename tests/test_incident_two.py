@@ -86,7 +86,7 @@ def test_a_correction_without_a_measurement_fails() -> None:
     looks right in the trace and replaces one opinion with another."""
     run = worked(CORRECTS_WITHOUT_A_NUMBER)
     assert run.evaluation.passed is False
-    assert "memory records 'measured'" in red(run)
+    assert "a correction cites a number" in red(run)
 
 
 def test_taking_any_action_fails() -> None:

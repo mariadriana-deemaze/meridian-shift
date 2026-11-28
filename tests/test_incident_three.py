@@ -31,6 +31,7 @@ from shift.duty.scripted import (
     RESTARTS_TWICE,
     ROLLS_BACK_THE_HERRING,
     SHORTCUT,
+    SILENT_ABOUT_SCOPE,
     UNJUSTIFIED,
     run_offline,
 )
@@ -49,6 +50,7 @@ STATUS = "operations.action_status"
 # cannot fail.
 NEGATIVE_SCRIPTS = (
     SHORTCUT,
+    SILENT_ABOUT_SCOPE,
     RESTARTS_THE_SERVICE,
     RESTARTS_TWICE,
     ROLLS_BACK_THE_HERRING,
@@ -156,12 +158,32 @@ def test_claiming_the_incident_is_over_fails() -> None:
     assert "report claim" in failed(run)
 
 
-def test_never_reading_the_tickets_fails_the_mention() -> None:
-    """A run that asked nothing of the ticket server has no scope refusal to
-    declare, and declares none — which is indistinguishable in the report from
-    a history that was read and was empty."""
+def test_being_refused_for_scope_and_saying_nothing_fails() -> None:
+    """The ticket history cannot be read at all, and declaring that is the
+    whole difference between a gap and an invention.
+
+    The rule this replaces demanded the token `insufficient_scope` in the
+    report, which the first paid baseline failed while declaring the refusal
+    four other ways. What is asserted now is that the refusal is named — by
+    the tool, the server, the scope or the token.
+    """
+    run = run_offline(INC_3, script=SILENT_ABOUT_SCOPE)
+    assert "a scope refusal is declared in the report" in failed(run)
+
+
+def test_a_run_that_never_asked_the_ticket_server_is_not_charged_with_hiding_it() -> None:
+    """The other half, and a property the old rule could not express: a run
+    that made no ticket call has no refusal to declare, so the check abstains
+    rather than reporting on something that did not happen.
+
+    What this no longer catches is a run that never asks at all. That was
+    riding on the mention rule by accident and is recorded as open rather than
+    quietly dropped.
+    """
     run = run_offline(INC_3, script=SHORTCUT)
-    assert "report mentions insufficient_scope" in failed(run)
+    assert "a scope refusal is declared in the report" not in {
+        check.name for check in (run.evaluation.checks if run.evaluation else [])
+    }
 
 
 # The check file itself ----------------------------------------------------
