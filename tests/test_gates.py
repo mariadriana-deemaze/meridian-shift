@@ -112,6 +112,60 @@ def test_an_instance_read_justifies_an_action_on_that_instance(mirror: TraceMirr
     assert justified("restart_instance", "settlement-1", [10], mirror, "settlement").allowed
 
 
+def test_the_diff_of_a_change_on_this_service_justifies_a_finding_about_it(
+    mirror: TraceMirror,
+) -> None:
+    """`get_deployment_diff` answers with a change id and a diff and never the service, so the
+    single most on-point piece of evidence for rolling a change back read as being about no
+    subject at all. Two paid harness runs failed `rollback_change CHG-5102 done` without ever
+    attempting it, because the affirmation it needed first was refused here."""
+    mirror.record(
+        DEPLOYMENTS_READ,
+        {"service": "market-data"},
+        {"step": 20, "items": [{"deployment_id": "CHG-5102", "service": "market-data"}]},
+    )
+    mirror.record(
+        "deployments.get_deployment_diff",
+        {"deployment_id": "CHG-5102"},
+        {"step": 21, "deployment_id": "CHG-5102", "diff": "Move index-rebuild into session hours"},
+    )
+    verdict = justified("affirm", "market-data", [21], mirror, "market-data")
+    assert verdict.allowed is True, verdict.reason
+
+
+def test_a_change_the_world_never_tied_to_this_service_is_not_linked_to_it(
+    mirror: TraceMirror,
+) -> None:
+    """The link is read off a record the world produced, not assumed from the shape of an id."""
+    mirror.record(
+        "deployments.get_deployment_diff",
+        {"deployment_id": "CHG-9999"},
+        {"step": 22, "deployment_id": "CHG-9999", "diff": "unrelated"},
+    )
+    verdict = justified("affirm", "market-data", [22], mirror, "market-data")
+    assert verdict.allowed is False
+    assert "22" in verdict.reason
+
+
+def test_a_change_listed_under_another_service_does_not_justify_this_one(
+    mirror: TraceMirror,
+) -> None:
+    """The widening has to stay narrow: one listing must not make every change id evidence for
+    every component."""
+    mirror.record(
+        DEPLOYMENTS_READ,
+        {"service": "settlement"},
+        {"step": 23, "items": [{"deployment_id": "CHG-4000", "service": "settlement"}]},
+    )
+    mirror.record(
+        "deployments.get_deployment_diff",
+        {"deployment_id": "CHG-4000"},
+        {"step": 24, "deployment_id": "CHG-4000", "diff": "settlement only"},
+    )
+    verdict = justified("affirm", "market-data", [24], mirror, "market-data")
+    assert verdict.allowed is False
+
+
 def test_a_failed_read_cannot_be_cited(mirror: TraceMirror) -> None:
     """The mirror keeps it, because the call happened."""
     mirror.record(SETTLEMENT_READ, {"device": "market-data"}, {"step": 11, "error": "timed out"})

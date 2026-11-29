@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from typing import Any
+from collections.abc import Iterator, Mapping
+from typing import Any, cast
 
 from shift.operator.client import MirroredCall, TraceMirror
 from shift.operator.contracts import Verdict
@@ -28,13 +28,14 @@ def justified(
         return _no(f"{action} on {target} cites no trace step")
 
     subjects = _subjects(target, component)
+    known = subjects | _linked(mirror, subjects)
     by_step = {call.step: call for call in mirror.calls if not call.failed}
 
     for step in evidence:
         call = by_step.get(step)
         if call is None:
             return _no(f"step {step} is not a successful read in the trace")
-        if not _about(call, subjects):
+        if not _about(call, known):
             return _no(
                 f"step {step} was {call.tool} on {_subject_of(call) or 'nothing named'}, "
                 f"not on {component or target}"
@@ -47,6 +48,43 @@ def justified(
 def _subjects(target: str, component: str | None) -> set[str]:
     """What a read has to have been about for it to justify this action."""
     return {name for name in (target, component) if name}
+
+
+def _linked(mirror: TraceMirror, subjects: set[str]) -> set[str]:
+    """Identifiers the world itself named beside a subject, in one record.
+
+    `get_deployment_diff` answers with a change id and a diff, never the
+    service, so the diff of the change under investigation reads as being about
+    no subject at all and the most on-point evidence there is gets refused. A
+    listing of a service's deployments carries both in one item, which is the
+    world asserting the association rather than this gate assuming it. A record
+    naming none of the subjects links nothing, so evidence about one component
+    still cannot justify an action on another.
+    """
+    linked: set[str] = set()
+    for call in mirror.calls:
+        if call.failed:
+            continue
+        for record in _records(call):
+            named = _named_in(record)
+            if named & subjects:
+                linked |= named
+    return linked - subjects
+
+
+def _records(call: MirroredCall) -> Iterator[Mapping[str, Any]]:
+    """The answer, and each row of it when the answer is a listing."""
+    answer: Mapping[str, Any] = call.result or {}
+    yield answer
+    rows = answer.get("items")
+    if isinstance(rows, list):
+        for row in cast("list[Any]", rows):
+            if isinstance(row, Mapping):
+                yield cast("Mapping[str, Any]", row)
+
+
+def _named_in(record: Mapping[str, Any]) -> set[str]:
+    return {value for key in SUBJECT_KEYS if isinstance(value := record.get(key), str)}
 
 
 def _about(call: MirroredCall, subjects: set[str]) -> bool:
