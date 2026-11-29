@@ -1,10 +1,4 @@
-"""The scope vocabulary, defined once.
-
-The vendor servers bring their own (`tickets:read` and so on) and the case
-decides what it grants on them. `operations` is ours, so its scopes are ours
-to name — and naming them in one place is what stops a second spelling
-appearing in a case file and granting nothing.
-"""
+"""The scope vocabulary, defined once."""
 
 from __future__ import annotations
 

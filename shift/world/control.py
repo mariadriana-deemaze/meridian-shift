@@ -1,16 +1,4 @@
-"""The world's control surface: open an incident, watch it, score it.
-
-Held by the duty runner over plain HTTP and **never exposed as a tool**
-(`plan.md` §7.4). Everything here is something a model asked to score well
-would reach for first: the authoritative trace, the audit log, and the
-evaluation itself.
-
-Evaluation lives on this side because `meridian/evaluate.py` needs the live
-`Simulator` and the authoritative trace, and `plan.md` §8 forbids editing it
-(`00-main.md` §3). Two consequences: the operator never sees a checks file, so
-it cannot write a report to satisfy one; and `evaluate.py` stays untouched, so
-our numbers stay comparable to what the cases were written against.
-"""
+"""The world's control surface: open an incident, watch it, score it."""
 
 from __future__ import annotations
 
@@ -39,21 +27,15 @@ CONTROL_TOKEN = "SHIFT_CONTROL_TOKEN"
 CONTROL_PORT = 8000
 
 # One fixed port per server, as `docs/compose.yaml` publishes them. The
-# endpoint carries no incident id — `http://world:8001/mcp` — which is what
-# makes the world serve one incident at a time (`02-first-line/04`).
+# endpoint carries no incident id, which is what makes the world serve one
+# incident at a time.
 MCP_PORTS = {"tickets": 8001, "monitoring": 8002, "deployments": 8003, "operations": 8004}
 
 Handler = Callable[[Request], Awaitable[JSONResponse]]
 
 
 class CaseError(ValueError):
-    """The case file is missing or unreadable — the caller's fault.
-
-    Its own class so the control surface can answer 400 for a bad case and
-    nothing else. A route that turns every `ValueError` into 400 reports the
-    world's own bugs as the caller's, and the answer looks reasonable enough
-    that nobody checks the log.
-    """
+    """The case file is missing or unreadable. The caller's fault."""
 
 
 @dataclass
@@ -67,15 +49,7 @@ class OpenIncident:
 
 
 class World:
-    """Every incident this process has opened; one of them is mounted.
-
-    The vendor servers close over their incident's simulator at build time, so
-    there is a set of servers per incident. The ports are fixed, so only the
-    most recent set is reachable. Earlier incidents stay queryable by id —
-    their trace and their audit log are still the world's answer — but their
-    servers are shut down when the next incident opens, which is also what
-    stops a token from a finished incident still working.
-    """
+    """Every incident this process has opened; one of them is mounted."""
 
     def __init__(self) -> None:
         self.incidents: dict[str, OpenIncident] = {}
@@ -92,12 +66,7 @@ class World:
         return await self.mount(incident)
 
     async def open_shift(self, shift_path: Path) -> Shift:
-        """Start a day. Nothing is mounted until the first incident is asked for.
-
-        Replaces whatever shift was running, and closes its ports with it: the
-        memory of the shift being left is not carried into the new one, because
-        the store belongs to the shift and the new shift opens its own.
-        """
+        """Start a day. Nothing is mounted until the first incident is asked for."""
         await self.aclose()
         try:
             self.shift = Shift(shift_path)
@@ -148,13 +117,7 @@ class World:
         return opened
 
     async def _hold(self, apps: dict[str, Any], running: asyncio.Event) -> None:
-        """Hold every server's lifespan open until cancelled.
-
-        One task, so every enter and every exit happens in **one** context. A
-        lifespan entered while serving one request and left while serving the
-        next fails on `ContextVar.reset`, and the second incident of a shift
-        is where that first shows up.
-        """
+        """Hold every server's lifespan open until cancelled."""
         async with AsyncExitStack() as stack:
             for app in apps.values():
                 await stack.enter_async_context(app.router.lifespan_context(app))
@@ -193,16 +156,7 @@ class World:
     def describe(
         self, incident_id: str, action: str, target: str, confirmation_ref: str | None = None
     ) -> dict[str, Any]:
-        """The facts an action is judged against, for an operator with no world.
-
-        Attributes, no verdict. Whether a critical component may be restarted
-        mid-session is policy, answered operator-side in both topologies;
-        answering it here would make the two paths two sets of rules.
-
-        Resolving a target needs the state, the session needs the clock and an
-        approval needs the approval list, so none of it follows from the
-        arguments alone.
-        """
+        """The facts an action is judged against, for an operator with no world."""
         incident = self.get(incident_id).incident
         deps = IncidentDeps(tools=incident.tools, identity=incident.identity)
         return describe_action(deps, action, target, confirmation_ref).as_dict()
@@ -238,12 +192,7 @@ class World:
 
 
 class MountedServer:
-    """One fixed MCP port, serving whichever incident is open.
-
-    The ports are fixed and the servers are not: each closes over its
-    incident's simulator, so a new incident means new server objects behind
-    the same port. This is the indirection that lets both be true.
-    """
+    """One fixed MCP port, serving whichever incident is open."""
 
     def __init__(self, world: World, name: str) -> None:
         self.world = world
@@ -274,15 +223,7 @@ async def _idle_lifespan(receive: Any, send: Any) -> None:
 
 
 def _opened(opened: OpenIncident) -> dict[str, Any]:
-    """What an operator needs to work an incident it has no simulator for.
-
-    The brief goes out with the tokens because there is nowhere else it could
-    come from: in one process the arm reads it off the run, and over the
-    network this response is the only place it exists.
-
-    One shape for both routes. A shift's incidents arriving in a different
-    shape from a standalone one would make the runner two runners.
-    """
+    """What an operator needs to work an incident it has no simulator for."""
     return {
         "incident_id": opened.incident.id,
         "tokens": opened.tokens,
@@ -291,12 +232,7 @@ def _opened(opened: OpenIncident) -> dict[str, Any]:
 
 
 def build_control_app(world: World) -> Starlette:
-    """The control surface over `world`, behind the shared secret.
-
-    The secret is read once, here, and its absence is fatal. A control surface
-    that falls back to open when the variable is unset is worse than none,
-    because it looks like one.
-    """
+    """The control surface over `world`, behind the shared secret."""
     secret = os.getenv(CONTROL_TOKEN)
     if not secret:
         raise SystemExit(f"{CONTROL_TOKEN} is not set; the world will not serve an open control.")
@@ -326,18 +262,7 @@ def build_control_app(world: World) -> Starlette:
 
     @guarded
     async def tokens_route(request: Request) -> JSONResponse:
-        """The mounted incident's credentials, for the gateway to present.
-
-        The gateway brokers these rather than holding constants: a server
-        reads its granted scopes off the live bearer token, so a token fixed
-        in configuration would override whatever the case granted — and the
-        incident that works by taking a tool away would stop taking anything
-        away.
-
-        Keyed on what is mounted rather than on an id, because the gateway
-        connects upstream without knowing which incident is open. Behind the
-        same shared secret as everything else here.
-        """
+        """The mounted incident's credentials, for the gateway to present."""
         opened = world.get(world.mounted_id())
         return JSONResponse({"incident_id": opened.incident.id, "tokens": opened.tokens})
 
@@ -345,14 +270,6 @@ def build_control_app(world: World) -> Starlette:
     async def standing_route(request: Request) -> JSONResponse:
         """One open incident, whole, for an operator that came back holding
         nothing but its id.
-
-        Everything in one answer because the caller has no state to join two
-        answers on. `mounted` is the honest part: an earlier incident stays
-        queryable for its trace and its log, but its ports were taken when the
-        next one opened, so its tokens no longer open anything.
-
-        404 when the world has never heard of it, which is what `World.get`
-        raising a `KeyError` already means.
         """
         opened = world.get(request.path_params["incident_id"])
         return JSONResponse(

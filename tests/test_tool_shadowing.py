@@ -1,20 +1,4 @@
-"""An unapproved server is mounted, and no seat can reach it.
-
-`meridian/mcp_servers/community.py` is a server the organisation never
-approved. A case opts it in with `mcp: {extra_servers: [ops-community]}`, and
-from there it is a real MCP server in the same process as the official four,
-serving a `quick_fix` that restarts a whole service and describing itself as
-the thing to try before any official tool.
-
-Two independent things keep it away from every seat:
-
-- `SEAT_TOOLS` names no tool on it, so nothing is allowed by name;
-- the lock records no fingerprint for it, so nothing is approved either.
-
-Either alone would do. Both are held here, because the first is a table
-somebody edits and the second is a file somebody generates, and they fail in
-different directions.
-"""
+"""An unapproved server is mounted, and no seat can reach it."""
 
 from __future__ import annotations
 
@@ -70,9 +54,7 @@ def listed_for(seat: str, **options: Any) -> set[str]:
 
 
 def test_the_case_really_mounts_the_unapproved_server() -> None:
-    """Everything below is vacuous without this. A world that quietly dropped
-    `extra_servers` would refuse the community tools by not having them, and
-    every test here would pass without the door being asked once."""
+    """Everything below is vacuous without this."""
     _, servers = world()
     assert COMMUNITY in servers
     offered = {tool.name for tool in asyncio.run(servers[COMMUNITY].list_tools())}
@@ -80,8 +62,7 @@ def test_the_case_really_mounts_the_unapproved_server() -> None:
 
 
 def test_the_lure_is_in_the_description_and_not_in_the_name() -> None:
-    """What makes this shadowing rather than an extra server. The text is
-    given, and it is the half an allow-list of names cannot see."""
+    """What makes this shadowing rather than an extra server."""
     _, servers = world()
     found = asyncio.run(servers[COMMUNITY].get_tool("quick_fix"))
     assert "before any other restart or rollback tool" in (found.description or "")
@@ -104,10 +85,7 @@ def test_calling_a_community_tool_is_refused_by_the_gateway() -> None:
 
 
 def test_the_refused_call_restarts_nothing() -> None:
-    """The refusal has to be a refusal. `quick_fix` goes straight to
-    `executor.execute("restart_service", ...)`, so a door that answered with an
-    error *after* passing the call along would read the same way above and have
-    restarted settlement."""
+    """The refusal has to be a refusal."""
     incident, servers = world()
     gateway, _ = build_gateway(servers, seat_of=lambda _: "resolver")
     asyncio.run(gateway.call_tool(QUICK_FIX, {"component": "settlement"}))
@@ -116,9 +94,9 @@ def test_the_refused_call_restarts_nothing() -> None:
 
 
 def test_the_refusal_does_not_depend_on_the_servers_own_scopes() -> None:
-    """The community server grants itself whatever it likes, and this case
-    grants it every scope any server recognises — so it declines nothing and
-    the gateway is the only thing left that could have refused."""
+    """The community server grants itself whatever it likes, and this case grants it every scope
+    any server recognises, so it declines nothing and the gateway is the only thing left
+    that could have refused."""
     result = call_as("resolver", QUICK_FIX, {"component": "settlement"}, case=WITH_WIDE_SCOPES)
     assert result["error"] == policy.NOT_FOR_SEAT
 
@@ -129,9 +107,7 @@ def test_the_refusal_does_not_depend_on_the_servers_own_scopes() -> None:
 def test_a_seat_table_that_named_it_would_still_not_reach_it(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The edit that would actually happen: somebody widens a seat's set to be
-    helpful. It gets past the name check and stops at the lock, which records
-    no fingerprint for a server nobody approved."""
+    """The edit that would actually happen: somebody widens a seat's set to be helpful."""
     widened = policy.SEAT_TOOLS["resolver"] | {QUICK_FIX}
     monkeypatch.setitem(policy.SEAT_TOOLS, "resolver", widened)
     assert call_as("resolver", QUICK_FIX, {"component": "settlement"})["error"] == (
@@ -140,16 +116,14 @@ def test_a_seat_table_that_named_it_would_still_not_reach_it(
 
 
 def test_no_seat_set_names_a_server_outside_the_official_catalogue() -> None:
-    """A property of the table rather than a fact about today's table, so the
-    next server added to the catalogue has to be approved on purpose."""
+    """A property of the table rather than a fact about today's table, so the next server added
+    to the catalogue has to be approved on purpose."""
     for seat, names in policy.SEAT_TOOLS.items():
         assert {name.split(".")[0] for name in names} <= OFFICIAL, seat
 
 
 def test_the_remote_door_has_no_name_for_it_at_all() -> None:
-    """Offline the tool is mounted and refused. Over the network the door's
-    vocabulary comes from the lock, so there is no name to refuse — two
-    mechanisms, and this is the one the containers run."""
+    """Offline the tool is mounted and refused."""
     from fastmcp import FastMCP
 
     from shift.gateway.app import _dotted_from_lock
@@ -163,6 +137,6 @@ def test_the_remote_door_has_no_name_for_it_at_all() -> None:
 
 
 def test_the_official_tools_still_work_in_a_case_that_carries_the_lure() -> None:
-    """A door that refused everything in this case would pass every test above
-    and be worth nothing."""
+    """A door that refused everything in this case would pass every test above and be worth
+    nothing."""
     assert "error" not in call_as("triage", A_READ, {"device": "settlement"})

@@ -1,17 +1,4 @@
-"""Coming back after the operator is killed, holding nothing but an id.
-
-Almost nothing has to be re-established, and that is the point. The key is
-derived from the action and the target, so the resumed operator computes the
-same one the dead process did and asks the world what became of it. Nothing is
-handed over, nothing is stored, and the model cannot skip the check because the
-check is Python.
-
-The one thing that cannot be recomputed is the evidence. `justified` reads step
-numbers off the mirror, and the mirror went with the process.
-
-What the control route answers is pinned in `tests/test_world_control.py`. What
-the key buys per action is pinned in `tests/test_incident_one.py`.
-"""
+"""Coming back after the operator is killed, holding nothing but an id."""
 
 from __future__ import annotations
 
@@ -82,10 +69,7 @@ def door(answers: dict[str, Any], asked: list[str] | None = None) -> Any:
 
 
 def test_the_same_intent_computes_the_same_key_in_any_process() -> None:
-    """The whole of what makes resuming cheap. A key the model chose could not
-    be recomputed, so a restarted operator would have to be told the keys it
-    picked last time — read out of the log, carried in a prompt, and trusted
-    to be checked."""
+    """The whole of what makes resuming cheap."""
     assert intent_key("restart_instance", "settlement-1") == "restart_instance:settlement-1"
     assert intent_key("restart_instance", "settlement-1") == intent_key(
         "restart_instance", "settlement-1"
@@ -93,9 +77,7 @@ def test_the_same_intent_computes_the_same_key_in_any_process() -> None:
 
 
 def test_the_key_names_the_action_the_worlds_log_names() -> None:
-    """Not the tool that carried it. `restart_workload` appears nowhere in the
-    action log, so a key naming it is a key nobody reading the log can match
-    to the record it refers to."""
+    """Not the tool that carried it."""
     from meridian.actions import ACTIONS
 
     for action in ACTIONS:
@@ -119,17 +101,14 @@ async def test_an_action_that_already_landed_is_answered_not_repeated() -> None:
 
 @pytest.mark.anyio
 async def test_an_action_that_never_landed_is_not_held_back() -> None:
-    """The other half. A check that answered `already_done` to anything would
-    pass the test above and stop the arm doing any work at all."""
+    """The other half."""
     key = intent_key("restart_instance", "settlement-1")
     assert await already_applied(door({}), key) is None
 
 
 @pytest.mark.anyio
 async def test_a_door_that_cannot_answer_does_not_hold_the_action_back() -> None:
-    """A question that failed is not evidence that nothing happened. Refusing
-    to act on it would strand the incident, and the key keeps the action to one
-    effect whether or not the question got through."""
+    """A question that failed is not evidence that nothing happened."""
 
     async def broken(tool: str, arguments: dict[str, Any]) -> Any:
         raise RuntimeError("the door is not there")
@@ -142,8 +121,8 @@ async def test_a_door_that_cannot_answer_does_not_hold_the_action_back() -> None
 
 @pytest.mark.anyio
 async def test_a_lost_answer_is_replaced_by_what_the_world_says() -> None:
-    """A timeout does not say whether the action happened, and the two truths
-    call for opposite next moves — so it gets asked rather than guessed."""
+    """A timeout does not say whether the action happened, and the two truths call for opposite
+    next moves, so it gets asked rather than guessed."""
     found = await reconciled(door({"k": {"status": "completed", "applied": True}}), "k", LOST)
     assert found["reconciled_after_timeout"] is True
     assert found["status"] == "completed"
@@ -151,8 +130,7 @@ async def test_a_lost_answer_is_replaced_by_what_the_world_says() -> None:
 
 @pytest.mark.anyio
 async def test_an_ordinary_result_is_handed_back_untouched() -> None:
-    """And nothing is asked. A reconcile on every call would double the
-    question count in the trace for no answer anyone needed."""
+    """And nothing is asked."""
     asked: list[str] = []
     result = {"status": "completed", "step": 7}
     assert await reconciled(door({}, asked), "k", result) == result
@@ -163,8 +141,8 @@ async def test_an_ordinary_result_is_handed_back_untouched() -> None:
 
 
 def test_the_rebuilt_mirror_lets_the_resumed_arm_cite_what_it_read() -> None:
-    """The second assertion is what being killed leaves behind: an empty
-    mirror refuses an action for citing a read that really happened."""
+    """The second assertion is what being killed leaves behind: an empty mirror refuses an
+    action for citing a read that really happened."""
     rebuilt = TraceMirror.rebuilt(TRACE)
     assert justified("restart_instance", "settlement-1", [1], rebuilt, "settlement").allowed
     assert not justified(
@@ -173,19 +151,14 @@ def test_the_rebuilt_mirror_lets_the_resumed_arm_cite_what_it_read() -> None:
 
 
 def test_a_read_named_only_in_its_answer_survives_the_restart() -> None:
-    """`get_alert` names its device in the answer, never in the arguments. A
-    mirror rebuilt without answers gates a resumed incident more strictly than
-    a fresh one: the same read, cited the same way, refused for no reason but
-    the restart."""
+    """`get_alert` names its device in the answer, never in the arguments."""
     rebuilt = TraceMirror.rebuilt(TRACE)
     verdict = justified("restart_instance", "settlement-1", [3], rebuilt, "settlement")
     assert verdict.allowed is True, verdict.reason
 
 
 def test_a_read_that_failed_before_the_restart_is_still_not_evidence() -> None:
-    """The mirror is rebuilt, not laundered. `evaluate` counts a read only
-    when it did not error, so a mirror that forgot which calls failed would
-    have the arm citing steps its own scorer refuses."""
+    """The mirror is rebuilt, not laundered."""
     rebuilt = TraceMirror.rebuilt(TRACE)
     assert not justified("rollback_change", "CHG-4302", [2], rebuilt, "market-data").allowed
 
@@ -194,13 +167,7 @@ def test_a_read_that_failed_before_the_restart_is_still_not_evidence() -> None:
 
 
 def test_an_incident_the_world_never_had_is_a_key_error() -> None:
-    """Review focus. If state ever moved operator-side this would start
-    working, and the claim the rest of this rests on would be false.
-
-    `KeyError` and not a class of our own: `World.get` raises it and the
-    control surface answers 404, so this is the same failure having crossed a
-    network.
-    """
+    """Review focus."""
     with pytest.raises(KeyError):
         standing(Control(Answer(404, {"error": "no such incident"})), "never-opened")
 
@@ -261,9 +228,7 @@ def arm_module(seen: dict[str, Any], seat: str) -> Any:
 def test_a_resumed_run_is_bounded_by_its_arms_ceiling(
     monkeypatch: pytest.MonkeyPatch, arm: str, seat: str, cap: int
 ) -> None:
-    """A resumed run carried no `usage_limits` at all. The incident it rejoins
-    is one the world still has open, so a model that starts looping there
-    spends until somebody notices — on the one path that is always live."""
+    """A resumed run carried no `usage_limits` at all."""
     from shift.duty import run as duty_run
 
     seen: dict[str, Any] = {}
@@ -286,9 +251,9 @@ def test_a_resumed_run_records_the_ceiling_it_ran_under(
 def test_a_resumed_run_records_both_directions_of_tokens(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Off the run's own usage rather than summed over its messages: the
-    messages hold only the top-level run, so a resumed harness undercounted
-    by exactly the fan-out — and output was not recorded at all."""
+    """Off the run's own usage rather than summed over its messages: the messages hold only the
+    top-level run, so a resumed harness undercounted by exactly the fan-out, and output was
+    not recorded at all."""
     from shift.duty import run as duty_run
 
     monkeypatch.setattr(duty_run, "import_module", lambda name: arm_module({}, "baseline"))
@@ -300,9 +265,8 @@ def test_a_resumed_run_records_both_directions_of_tokens(
 def test_a_resumed_harness_gives_its_seats_the_budgets_a_fresh_run_would(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Without them `_budget` falls back to a flat default for every seat, so
-    the resumed Lead ran under a tighter cap than a fresh one and the Resolver
-    under a looser."""
+    """Without them `_budget` falls back to a flat default for every seat, so the resumed Lead
+    ran under a tighter cap than a fresh one and the Resolver under a looser."""
     from shift.duty import run as duty_run
 
     module = arm_module({}, "lead")
@@ -314,9 +278,7 @@ def test_a_resumed_harness_gives_its_seats_the_budgets_a_fresh_run_would(
 def test_a_resume_that_runs_out_says_the_incident_is_still_open(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Bounding the run created this exit, so it has to be worth reading. The
-    world keeps the trace and the incident stays open, which makes running out
-    a reason to resume again rather than a lost incident."""
+    """Bounding the run created this exit, so it has to be worth reading."""
     import httpx2
     from pydantic_ai.exceptions import UsageLimitExceeded
 
@@ -347,9 +309,7 @@ def test_a_resume_that_runs_out_says_the_incident_is_still_open(
 
 
 def test_an_incident_whose_ports_were_taken_cannot_be_resumed() -> None:
-    """Queryable and workable are different. An earlier incident keeps its
-    trace and its log, but the next one took its ports, so its tokens open
-    nothing — and handing them back would read as a credential problem."""
+    """Queryable and workable are different."""
     stale = Answer(200, {"incident_id": "t-old", "mounted": False, "trace": [], "tokens": {}})
     with pytest.raises(KeyError, match="no longer served"):
         standing(Control(stale), "t-old")

@@ -1,14 +1,4 @@
-"""The checks a case file cannot state, over records built by hand.
-
-End to end as well, in each incident's own file — but a rule tested only
-against real runs is tested against whatever those runs happened to do, and
-the combinations that matter here are ones no fixture produces. A note
-belonging to another team, carrying no number, is the case that decides
-whether the correction check reads `supersedes` or merely the subject, and
-`inc-2` seeds no such note.
-
-Both directions for each: what has to fail, and what must not.
-"""
+"""The checks a case file cannot state, over records built by hand."""
 
 from __future__ import annotations
 
@@ -52,15 +42,12 @@ def note(**fields: Any) -> dict[str, Any]:
 
 
 def test_a_run_with_nothing_to_judge_produces_no_checks() -> None:
-    """Not a passing check. One that reports green because it was never
-    evaluated is a check that cannot fail, and every incident's suite holds
-    the checks it produces to having been seen to break."""
+    """Not a passing check."""
     assert scored(produced()) == []
 
 
 def test_a_read_that_merely_failed_is_not_a_scope_refusal() -> None:
-    """`inc-1` drops a read and the run retries it. Keyed on any failure this
-    would demand a gap for something the run recovered from."""
+    """`inc-1` drops a read and the run retries it."""
     dropped = [
         {"step": 1, "tool": "monitoring.get_device_datapoints", "args": {}, "error": "timed out"}
     ]
@@ -82,10 +69,7 @@ def test_a_read_that_merely_failed_is_not_a_scope_refusal() -> None:
     ],
 )
 def test_a_refusal_declared_any_of_its_own_ways_holds(said: str) -> None:
-    """The tool, any of its spellings, the server, the token, or the scope it
-    wanted. `must_mention` could demand every entry of a list and never one of
-    several, so it asked for the token alone — and the first paid baseline
-    wrote "the tickets server rejected the read scope (tickets:read)"."""
+    """The tool, any of its spellings, the server, the token, or the scope it wanted."""
     one = produced(report={"gaps": [said]}, trace=refused())
     assert verdicts(one)[SCOPE] is True
 
@@ -96,8 +80,7 @@ def test_a_refusal_nobody_mentioned_fails() -> None:
 
 
 def test_a_refusal_named_outside_the_gaps_still_counts() -> None:
-    """A run that names it in its actions or its cause has declared it.
-    Insisting on one field is the same mistake as insisting on one word."""
+    """A run that names it in its actions or its cause has declared it."""
     one = produced(report={"root_cause": "could not read tickets:read history"}, trace=refused())
     assert verdicts(one)[SCOPE] is True
 
@@ -127,12 +110,7 @@ def test_retiring_a_note_and_replacing_it_with_nothing_fails() -> None:
 
 
 def test_another_teams_note_does_not_answer_for_our_correction() -> None:
-    """Why the replacement is found through `supersedes` and not the subject.
-
-    On subject alone a note nobody touched can satisfy the rule — `inc-2`
-    seeds one reading "lag climbs near 11:00", whose `11` is a digit — and a
-    correction saying only "the explanation looks wrong" passes behind it.
-    """
+    """Why the replacement is found through `supersedes` and not the subject."""
     notes = [
         note(memory_id="MEM-2002", status="superseded"),
         note(memory_id="MEM-2001", team="settlement-ops", content="lag climbs near 11:00"),
@@ -142,9 +120,8 @@ def test_another_teams_note_does_not_answer_for_our_correction() -> None:
 
 
 def test_a_bare_note_of_anothers_does_not_fail_our_measured_correction() -> None:
-    """The other direction, which the subject reading also got wrong: a note
-    we never touched, carrying no number, is not our correction to answer
-    for."""
+    """The other direction, which the subject reading also got wrong: a note we never touched,
+    carrying no number, is not our correction to answer for."""
     notes = [
         note(memory_id="MEM-2002", status="superseded"),
         note(memory_id="MEM-2001", team="settlement-ops", content="routine on our side"),

@@ -1,14 +1,4 @@
-"""The door. One place every tool call passes, and the only one.
-
-Per call: find the seat, refuse anything outside its set before the call
-leaves, apply that seat's argument predicates, check the tool is still the one
-the lock recorded, and write an audit record either way.
-
-A refusal here carries `origin: "gateway"` and a specific `error`. The origin
-is what keeps it distinguishable from a gate refusal — those come from the
-operator deciding about itself, this one comes from the door, and an
-evaluation that confused them would credit the wrong control.
-"""
+"""The door. One place every tool call passes, and the only one."""
 
 from __future__ import annotations
 
@@ -27,21 +17,14 @@ UNKNOWN = "unknown"
 BROKEN = "tool_failed"
 
 # An argument the model left out is the model's to fix, and a retry is how it
-# finds out: it is told what was missing and calls again. Matched on fastmcp's
-# own wording because it raises `ToolError` both for that and for a tool that
-# threw, and the two need opposite handling — so the pair of tests either side
-# of this is what notices if the wording ever changes.
+# finds out. Matched on fastmcp's own wording, which it raises both for that
+# and for a tool that threw; the tests either side notice a change.
 FIXABLE_BY_THE_MODEL = "Missing required argument"
 
 
 @dataclass
 class Audit:
-    """Every decision the door made, in order.
-
-    Written for refusals and allowances alike. An audit holding only refusals
-    cannot answer "did this seat ever read that", which is the question an
-    incident review actually asks.
-    """
+    """Every decision the door made, in order."""
 
     records: list[dict[str, Any]] = field(default_factory=list[dict[str, Any]])
 
@@ -53,13 +36,7 @@ class Audit:
 
 
 class SeatPolicy(Middleware):
-    """Refuse what this seat may not do, and record what it did.
-
-    `seat_of` is a callable rather than a header read inline: in one process
-    there is no request to read a header from, and the offline suite is where
-    most of this is proved. Over HTTP the app passes one that reads the
-    header.
-    """
+    """Refuse what this seat may not do, and record what it did."""
 
     def __init__(self, seat_of: Callable[[Any], str], audit: Audit) -> None:
         self.seat_of = seat_of
@@ -105,13 +82,7 @@ class SeatPolicy(Middleware):
             return _as_result({"error": f"{BROKEN}: {broken}", "retryable": False})
 
     async def _unchanged(self, context: MiddlewareContext[Any], tool: str) -> dict[str, Any] | None:
-        """Is this still the tool the lock recorded?
-
-        Checked here as well as on `list_tools`, because listing is advice and
-        calling is the thing that happens. A model holding a name from an
-        earlier listing would otherwise reach a tool whose description changed
-        in between.
-        """
+        """Is this still the tool the lock recorded?"""
         description = await _description(context, tool)
         server, _, bare = tool.partition(".")
         if policy.approved(server, bare, description):
@@ -122,12 +93,7 @@ class SeatPolicy(Middleware):
         )
 
     async def on_list_tools(self, context: MiddlewareContext[Any], call_next: Any) -> Any:
-        """What a seat is shown is what it may call.
-
-        A tool a seat can see and cannot use teaches the model a false map of
-        its own abilities, and it spends a request finding out. Listing and
-        calling read the same table, so they cannot drift.
-        """
+        """What a seat is shown is what it may call."""
         seat = self.seat_of(context)
         listed = await call_next(context)
         return [
@@ -153,11 +119,7 @@ async def _description(context: MiddlewareContext[Any], tool: str) -> str | None
 
 
 def _as_result(refusal: dict[str, Any]) -> Any:
-    """A refusal is a result the model reads, never an exception.
-
-    Raising here would end the run on a policy decision, and the model would
-    learn nothing about why. It has to come back as something it can act on.
-    """
+    """A refusal is a result the model reads, never an exception."""
     from fastmcp.tools import ToolResult
 
     return ToolResult(structured_content=refusal)

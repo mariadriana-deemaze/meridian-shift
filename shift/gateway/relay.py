@@ -1,20 +1,4 @@
-"""The control surface, reached through the gateway.
-
-The operator opens an incident, closes it and reads back the authoritative
-trace and action log. All four live on the world, and after the network split
-the operator has no route there — so the gateway, which is on both networks,
-forwards them.
-
-**Still not a tool.** The control surface is the one thing in the world a model
-must never reach: it holds the authoritative trace, the audit log and the
-evaluation, which is everything an agent asked to score well would go for.
-These are plain HTTP paths, not MCP tools, and a model calls tools. Nothing
-here appears in any seat's catalogue and nothing here is listed.
-
-Forwarded whole rather than interpreted. The gateway is a route, not a second
-opinion about what an incident is: a relay that understood the payloads would
-be a second place for the lifecycle to drift.
-"""
+"""The control surface, reached through the gateway."""
 
 from __future__ import annotations
 
@@ -37,12 +21,7 @@ RELAYED = ("incident", "shift", "health")
 
 
 def control_routes() -> list[Route]:
-    """The forwarded paths, as Starlette routes.
-
-    One bare and one with a tail per prefix, because `/incident` and
-    `/incident/t-1/close` are different patterns and a single `{path:path}`
-    wide enough for both is wide enough for everything.
-    """
+    """The forwarded paths, as Starlette routes."""
     routes: list[Route] = []
     for prefix in RELAYED:
         routes.append(Route(f"/{prefix}", _forward, methods=["GET", "POST"]))
@@ -71,12 +50,7 @@ async def _forward(request: Request) -> Response:
 
 
 def _headers(request: Request) -> dict[str, Any]:
-    """The caller's own, minus the ones that describe the hop.
-
-    `host` and `content-length` belong to the connection the gateway accepted,
-    not to the one it is making, and forwarding them makes the world answer a
-    request it was not sent.
-    """
+    """The caller's own, minus the ones that describe the hop."""
     return {
         name: value
         for name, value in request.headers.items()

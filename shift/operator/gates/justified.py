@@ -23,14 +23,7 @@ def justified(
     mirror: TraceMirror,
     component: str | None = None,
 ) -> Verdict:
-    """Affirm only if every cited step was a successful read of this target.
-
-    `action` and `target` are canonical — `restart_instance`, `settlement-1` —
-    because the gates run before the call is shaped for any server. `component`
-    is the component that target belongs to, which is a world fact: it comes
-    from `describe_action`, so the operator never re-derives it from the
-    fragments it happens to hold.
-    """
+    """Affirm only if every cited step was a successful read of this target."""
     if not evidence:
         return _no(f"{action} on {target} cites no trace step")
 
@@ -52,26 +45,15 @@ def justified(
 
 
 def _subjects(target: str, component: str | None) -> set[str]:
-    """What a read has to have been about for it to justify this action.
-
-    The component counts as well as the instance: a read of `settlement` is how
-    an engineer finds out `settlement-1` needs restarting, and demanding a read
-    of the instance itself would refuse the ordinary path.
-    """
+    """What a read has to have been about for it to justify this action."""
     return {name for name in (target, component) if name}
 
 
 def _about(call: MirroredCall, subjects: set[str]) -> bool:
-    """Was this call about one of these subjects — by argument or by answer?
+    """Was this call about one of these subjects, by argument or by answer?
 
-    `get_alert(alert_id=...)` names no component in its arguments and names
-    one in its answer, and it is the most on-point read there is about that
-    device. Judging arguments alone refuses it, and the symptom reads as model
-    error in the same way the `component`-against-`device` key confusion does.
-
-    The answer is read at its top level only, so a listing still justifies
-    nothing: it answers about many subjects and carries none of them as the
-    one thing it was about.
+    `get_alert(alert_id=...)` names its device only in the answer. The answer
+    is read at its top level only, so a listing still justifies nothing.
     """
     return any(source.get(key) in subjects for source in _sources(call) for key in SUBJECT_KEYS)
 

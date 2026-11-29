@@ -1,8 +1,4 @@
-"""The three vendor servers over HTTP, behind one bearer token each.
-
-No socket is opened — see `tests/conftest.py` for how, and for what that
-cannot catch.
-"""
+"""The three vendor servers over HTTP, behind one bearer token each."""
 
 from __future__ import annotations
 
@@ -26,11 +22,7 @@ CASE_WITH_TICKETS_READ_ONLY = CASES / "scoped.yaml"
 
 @asynccontextmanager
 async def serving(server: FastMCP) -> AsyncIterator[Callable[[str | None], Client[Any]]]:
-    """One MCP server, running its lifespan, with no port.
-
-    Yields a client factory rather than a session, because the last test below
-    has to watch the connection itself be refused.
-    """
+    """One MCP server, running its lifespan, with no port."""
     app = server.http_app()
     async with app.router.lifespan_context(app):
         yield lambda token: mcp_client(app, token)
@@ -65,8 +57,8 @@ async def test_a_scoped_token_can_read() -> None:
 
 @pytest.mark.anyio
 async def test_a_token_without_the_scope_is_refused_by_the_server() -> None:
-    """The case grants `tickets:read` and nothing else, so the write is refused
-    by the server as data — a result, not an exception."""
+    """The case grants `tickets:read` and nothing else, so the write is refused by the server as
+    data, a result, not an exception."""
     incident = open_incident(CASE_WITH_TICKETS_READ_ONLY)
     tokens = mint_tokens(incident)
     server = build_http_servers(incident, tokens)["tickets"]
@@ -78,9 +70,7 @@ async def test_a_token_without_the_scope_is_refused_by_the_server() -> None:
 
 @pytest.mark.anyio
 async def test_no_token_is_refused_by_the_transport_before_any_tool_call() -> None:
-    """Review Focus 2. A missing token and a token without the scope are two
-    different failures, and the trace is what separates them: the refusal above
-    reached the simulator and was counted, this one never arrives."""
+    """Review Focus 2."""
     incident = open_incident(CASE)
     tokens = mint_tokens(incident)
     server = build_http_servers(incident, tokens)["tickets"]

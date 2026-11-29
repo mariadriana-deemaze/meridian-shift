@@ -1,22 +1,4 @@
-"""The write-up, rendered from records.
-
-    uv run python -m shift.evaluate.report runs/<timestamp> [more...]
-
-Eight sections, each answering one line of the brief's fourth deliverable:
-inputs, expected against obtained, the two comparisons, the traces behind each
-claim, the version and model and limits every figure was produced under, what
-it cost, what is new and what regressed, and the findings.
-
-**No number here is written by hand.** Everything reads records, and a figure
-that cannot be derived prints `unavailable` rather than zero — a missing price
-shown as free is the one reading that is certainly wrong. A run that failed is
-reported as a failure, and where the baseline wins the section says so with the
-criterion it won on.
-
-Records and never a live run: a table that reached for a running world could
-not be regenerated from a directory months later, which is the only moment
-anyone wants it.
-"""
+"""The write-up, rendered from records."""
 
 from __future__ import annotations
 
@@ -48,12 +30,7 @@ BASELINE = "baseline"
 
 @dataclass
 class Runs:
-    """Every record under the directories asked for.
-
-    A shift carries its incidents inline, so a day is loaded once. An incident
-    with no shift beside it — the first milestone is one — is loaded on its
-    own rather than dropped, or the version table would start at the second.
-    """
+    """Every record under the directories asked for."""
 
     shifts: list[ShiftRecord] = field(default_factory=list)
     loose: list[IncidentRecord] = field(default_factory=list)
@@ -75,11 +52,7 @@ class Runs:
 
 
 def load(*directories: Path) -> Runs:
-    """Read what is on disk, shift records first.
-
-    An incident file is skipped when its shift already carries it: a day holds
-    its incidents inline, and loading both would double every count in here.
-    """
+    """Read what is on disk, shift records first."""
     found = Runs()
     for directory in directories:
         if not directory.is_dir():
@@ -103,11 +76,7 @@ def load(*directories: Path) -> Runs:
 def _paired(
     found: Runs,
 ) -> tuple[dict[str, IncidentRecord], dict[str, IncidentRecord], list[str]]:
-    """The two arms keyed by incident, and the incidents both of them worked.
-
-    Shared by the síntese and by section 3 so the two cannot end up quoting
-    different verdicts about the same runs.
-    """
+    """The two arms keyed by incident, and the incidents both of them worked."""
     harness = {record.incident_id: record for record in found.by_arm(HARNESS)}
     baseline = {record.incident_id: record for record in found.by_arm(BASELINE)}
     return harness, baseline, sorted(set(harness) & set(baseline))
@@ -117,18 +86,7 @@ def _paired(
 
 
 def summary(found: Runs) -> str:
-    """Two paragraphs, and every number in them read from a record.
-
-    Prose is the one place in here that can flatter the system it was written
-    alongside, so nothing is asserted that a later section does not also show:
-    the verdict is `decide.compare`'s own, the counts are the records', and the
-    incidents are named rather than averaged. Where the arms did not work the
-    same cases it says so instead of picking one.
-
-    The bound travels with the claim. A preference drawn from a handful of
-    scripted runs is a reading of these runs, not a result about the designs,
-    and a summary is exactly where that caveat gets dropped.
-    """
+    """Two paragraphs, and every number in them read from a record."""
     harness, baseline, shared = _paired(found)
     runs = list(found.incidents())
     cases = sorted({record.incident_id for record in runs})
@@ -186,11 +144,7 @@ def summary(found: Runs) -> str:
 
 
 def _tally(arm: str, found: Runs) -> str:
-    """Passes out of scored runs for one arm.
-
-    Out of *scored*, not out of all: a run that errored was never scored, and
-    folding it in as a failure would report a missing key as a bad design.
-    """
+    """Passes out of scored runs for one arm."""
     records = found.by_arm(arm)
     if not records:
         return f"a `{arm}` não correu nestes registos"
@@ -204,11 +158,7 @@ def _tally(arm: str, found: Runs) -> str:
 def _divergence(
     harness: dict[str, IncidentRecord], baseline: dict[str, IncidentRecord], shared: list[str]
 ) -> str:
-    """The incidents where exactly one arm passed, named in both directions.
-
-    The whole point of running two arms. Said to be absent where it is absent,
-    because two arms that behaved the same is also a finding.
-    """
+    """The incidents where exactly one arm passed, named in both directions."""
     if not shared:
         return ""
     ours = [one for one in shared if harness[one].passed and not baseline[one].passed]
@@ -230,13 +180,7 @@ def _divergence(
 
 
 def inputs(found: Runs) -> str:
-    """What each incident was given, from the case files themselves.
-
-    Read from `scenarios/` rather than from the record, because a record says
-    what happened and this section says what was set up. A case that seeds a
-    note or withholds a scope is making the incident what it is, and neither
-    shows in a trace until an agent trips over it.
-    """
+    """What each incident was given, from the case files themselves."""
     lines = [
         "## 1 · Entradas",
         "",
@@ -274,13 +218,7 @@ def inputs(found: Runs) -> str:
 
 
 def expected_against_obtained(found: Runs) -> str:
-    """Every check, with what it wanted and what it got.
-
-    The check's own name carries what was expected — `at most 1
-    restart_instance settlement-1` — and `evaluate` puts the obtained value in
-    the detail. Printed together they are the brief's "esperado e obtido"
-    without anything being restated by hand.
-    """
+    """Every check, with what it wanted and what it got."""
     lines = ["## 2 · Esperado vs obtido", ""]
     for record in sorted(found.incidents(), key=lambda one: (one.incident_id, one.arm)):
         lines += [
@@ -303,13 +241,7 @@ def expected_against_obtained(found: Runs) -> str:
 
 
 def comparison(found: Runs) -> str:
-    """The two arms, then the milestones. Both ragged where they have to be.
-
-    The arms are compared incident by incident and the verdict comes from
-    `decide.compare`, which walks safety, honesty, effectiveness, cost and
-    latency in that order and stops at the first that separates them. Where
-    the baseline wins, that is what is printed.
-    """
+    """The two arms, then the milestones. Both ragged where they have to be."""
     lines = ["## 3 · Comparação", "", "### Abordagens", ""]
     harness, baseline, shared = _paired(found)
 
@@ -344,12 +276,7 @@ def comparison(found: Runs) -> str:
 
 
 def _versions() -> str:
-    """The milestone runs, on the cases that existed at each.
-
-    Ragged on purpose: the first milestone had one incident and the third has
-    three, so a full grid would invent runs that never happened. A cell with
-    no run says so rather than printing a dash that reads as a failure.
-    """
+    """The milestone runs, on the cases that existed at each."""
     milestones = sorted(path for path in MILESTONES.glob("*") if path.is_dir())
     if not milestones:
         return f"{UNAVAILABLE}: sem execuções de marco em `runs/milestones/`."
@@ -374,13 +301,7 @@ def _versions() -> str:
 
 
 def traces(found: Runs) -> str:
-    """The steps behind each claim, and the refusal behind each one stopped.
-
-    A report cites step numbers rather than prose, so this resolves them back
-    to the calls they name. A citation that resolves to nothing is printed as
-    such: an unresolvable step is a claim with no evidence under it, which is
-    the thing the evidence gate exists to catch.
-    """
+    """The steps behind each claim, and the refusal behind each one stopped."""
     lines = ["## 4 · Rastos de execução", ""]
     for record in sorted(found.incidents(), key=lambda one: (one.incident_id, one.arm)):
         cited = record.report.get("evidence") or []
@@ -422,12 +343,7 @@ def _refusals(record: IncidentRecord) -> str:
 
 
 def provenance(found: Runs) -> str:
-    """What every figure above was produced under.
-
-    The milestone and the commit make a run reproducible; the model per seat
-    and the request budget are the limits it was produced within. A claim
-    without them is a claim about no particular system.
-    """
+    """What every figure above was produced under."""
     lines = [
         "## 5 · Versão, modelo e limites",
         "",
@@ -447,13 +363,7 @@ def provenance(found: Runs) -> str:
 
 
 def spend(found: Runs, directories: tuple[Path, ...] = ()) -> str:
-    """What each arm cost, and two different times.
-
-    Model latency and wall clock are separate numbers because the orchestrated
-    arm fans out: time its seats spent between them is not time anyone waited.
-    The spans carry the first where a collector was running; `latency` on the
-    record carries the second always.
-    """
+    """What each arm cost, and two different times."""
     lines = [
         "## 6 · Custos",
         "",
@@ -477,12 +387,7 @@ def spend(found: Runs, directories: tuple[Path, ...] = ()) -> str:
 
 
 def _limit(records: list[IncidentRecord]) -> str:
-    """The request ceiling these runs were allowed, never derived from the arm.
-
-    Requests spent without the ceiling they were spent under cannot say
-    whether an arm was cheap or was stopped, and the two read alike in a
-    table. Absent on records written before it was recorded.
-    """
+    """The request ceiling these runs were allowed, never derived from the arm."""
     seen = sorted(
         {record.usage["request_limit"] for record in records if "request_limit" in record.usage}
     )
@@ -490,12 +395,7 @@ def _limit(records: list[IncidentRecord]) -> str:
 
 
 def _output(records: list[IncidentRecord]) -> str:
-    """Output tokens, or the gap where a run failed before reporting any.
-
-    Summed only over the runs that know, and marked unavailable when none of
-    them do. A run that died before producing a result has no output count,
-    and a zero printed there would read as a run that generated nothing.
-    """
+    """Output tokens, or the gap where a run failed before reporting any."""
     known = [
         record.usage["output_tokens"]
         for record in records
@@ -505,14 +405,7 @@ def _output(records: list[IncidentRecord]) -> str:
 
 
 def _spend_shape(found: Runs) -> str:
-    """Why the two spend columns can point opposite ways, with the figures.
-
-    A single agent holds one conversation, so every request resends what it
-    has already read; three seats split the same work into shorter contexts.
-    Cost is charged on tokens and not on calls, so the arm making fewer
-    requests is not the cheaper one by default — and the cost criterion reads
-    the tokens.
-    """
+    """Why the two spend columns can point opposite ways, with the figures."""
     harness, baseline, shared = _paired(found)
     totals = {
         arm: (
@@ -555,11 +448,7 @@ def _spend_shape(found: Runs) -> str:
 
 
 def _cost(records: list[IncidentRecord]) -> str:
-    """Summed where every run has a price, and named where any does not.
-
-    One unpriced run makes the total a lower bound, and a lower bound printed
-    as a total is the figure somebody quotes.
-    """
+    """Summed where every run has a price, and named where any does not."""
     prices = [record.usage.get("cost_usd") for record in records]
     if any(price is None for price in prices):
         return f"{UNAVAILABLE} ({sum(one for one in prices if one):.2f} conhecido)"
@@ -600,13 +489,9 @@ def _spans(directories: tuple[Path, ...]) -> str:
 def _span_sources(directories: tuple[Path, ...]) -> list[tuple[Path, set[str] | None]]:
     """Each spans file to read, and which run ids to take from it.
 
-    A file beside a record is that run's own and is read whole. The collector
-    cannot write one: it is a long-running service that is never told which run
-    is in flight, so it appends every run of every shift to one file above
-    them. That one is read filtered, by the run id `shift.telemetry.otel`
-    stamps — unfiltered it would charge these runs with every earlier run's
-    model time, which is a wrong number where the absent file was only a
-    missing one.
+    A file beside a record is that run's own. The collector is never told which
+    run is in flight, so it appends every run to one file above them, read
+    filtered by run id; unfiltered it charges these runs with earlier ones.
     """
     sources: list[tuple[Path, set[str] | None]] = [
         (path / SPANS, None) for path in directories if (path / SPANS).is_file()
@@ -641,12 +526,7 @@ def _attribute(span: dict[str, Any], key: str) -> str:
 
 
 def limits(found: Runs) -> str:
-    """What is ours, what went backwards, and what these numbers do not support.
-
-    The bound is stated rather than implied. Two shifts per arm is the minimum
-    at which a pass rate is a rate at all, and saying so is the difference
-    between a result and an overclaim.
-    """
+    """What is ours, what went backwards, and what these numbers do not support."""
     days = len(found.shifts)
     runs = len(list(found.incidents()))
     arms = found.arms()
@@ -675,12 +555,7 @@ def limits(found: Runs) -> str:
 
 
 def _all_scripted(found: Runs) -> bool:
-    """Nothing here was paid for.
-
-    A scripted record prices itself at zero; a paid one leaves `cost_usd`
-    unset when no price table exists. So "every cost is exactly zero" is the
-    one reading that means nobody spent anything.
-    """
+    """Nothing here was paid for."""
     return all(record.usage.get("cost_usd") == 0 for record in found.incidents())
 
 
@@ -700,12 +575,7 @@ def _regressions(found: Runs) -> str:
 
 
 def findings(found: Runs) -> str:
-    """What the runs showed, drawn from sections 2 and 4 and nothing else.
-
-    Three things a shift can show that three isolated runs cannot: a failure
-    that followed an earlier one, a control that earned its keep, and a gap
-    the run declared rather than filled in.
-    """
+    """What the runs showed, drawn from sections 2 and 4 and nothing else."""
     lines = ["## 8 · Achados", ""]
     stopped = [(record, one) for record in found.incidents() for one in record.refusals]
     declared = [
@@ -750,11 +620,7 @@ def findings(found: Runs) -> str:
 
 
 def _cascades(found: Runs) -> str:
-    """An incident that failed after an earlier one did, in the same day.
-
-    The most interesting thing a shift can show. Named where it happens and
-    said to be absent where it does not, because "no cascade" is a finding too.
-    """
+    """An incident that failed after an earlier one did, in the same day."""
     seen = []
     for day in found.shifts:
         failed = [record.incident_id for record in day.incidents if record.passed is False]
@@ -821,32 +687,17 @@ def _seconds(record: IncidentRecord) -> str:
 
 
 def _count(number: int, singular: str, plural: str) -> str:
-    """`1 execução`, `3 execuções`.
-
-    Agreeing the number rather than hedging it. `execução(ões)` reads like a
-    form nobody finished filling in, and a generated document is still read by
-    people.
-    """
+    """`1 execução`, `3 execuções`."""
     return f"{number} {singular if number == 1 else plural}"
 
 
 def _preferred(verdict: str) -> str:
-    """The verdict as a reader meets it.
-
-    `tie` is the only one of the three that is a word rather than an arm name,
-    so it is the only one translated — `harness` and `baseline` are the keys in
-    the records, and renaming them in prose costs a reader the ability to grep.
-    """
+    """The verdict as a reader meets it."""
     return "nenhuma (empate)" if verdict == decide.TIE else f"`{verdict}`"
 
 
 def _check(verdict: str) -> str:
-    """The per-check verdict as the table shows it.
-
-    `pass`/`fail` are the values `evaluate` writes into the record, and
-    they stay that way on disk — this is the rendering only, so section 2
-    does not say `pass` four pages from where section 3 says `passou`.
-    """
+    """The per-check verdict as the table shows it."""
     return {"pass": "passou", "fail": "falhou"}.get(verdict, verdict)
 
 
@@ -862,13 +713,7 @@ def _short(value: str, width: int) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Write the report as UTF-8 bytes, whatever the console is set to.
-
-    `sys.stdout.write` encodes with the console codepage, and on Windows that
-    is not UTF-8 — so `> docs/evaluation.md` turned every `·`, every em dash and
-    every Portuguese accent into mojibake. The deliverable is a file somebody
-    redirects, so the bytes are written rather than the string.
-    """
+    """Write the report as UTF-8 bytes, whatever the console is set to."""
     arguments = argv if argv is not None else sys.argv[1:]
     if not arguments:
         print("usage: python -m shift.evaluate.report runs/<directory> [more...]", file=sys.stderr)

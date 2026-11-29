@@ -1,14 +1,4 @@
-"""The package boundaries `shift/__init__.py` claims, enforced rather than asked for.
-
-`world/` may touch the simulator. `operator/`, `ui/` and `evaluate/` may not —
-because in the deployed topology they are a different process, and an import
-that works here would be an `ImportError` there. Nothing stops someone adding
-one, which is why this file exists.
-
-Imports are read from the AST rather than matched in the text, so a module name
-inside a docstring or a comment cannot pass or fail a test about what the code
-imports.
-"""
+"""The package boundaries `shift/__init__.py` claims, enforced rather than asked for."""
 
 from __future__ import annotations
 
@@ -83,8 +73,8 @@ def test_the_fenced_packages_do_not_import_the_simulator(package: str) -> None:
 
 
 def test_the_world_is_the_one_package_that_may() -> None:
-    """Stated as a positive so the rule above cannot be satisfied by a world
-    that stopped reaching the simulator too."""
+    """Stated as a positive so the rule above cannot be satisfied by a world that stopped
+    reaching the simulator too."""
     reached: set[str] = set()
     for path in modules("world"):
         reached |= roots(imported(path)) & SIMULATOR
@@ -92,8 +82,8 @@ def test_the_world_is_the_one_package_that_may() -> None:
 
 
 def test_only_two_meridian_names_cross_the_fence() -> None:
-    """The exceptions are enumerated, so a third one is a decision somebody
-    makes on purpose rather than an import that slipped in."""
+    """The exceptions are enumerated, so a third one is a decision somebody makes on purpose
+    rather than an import that slipped in."""
     for package in FENCED:
         for path in modules(package):
             crossing = {name for name in roots(imported(path)) if name.startswith("meridian")}
@@ -101,14 +91,12 @@ def test_only_two_meridian_names_cross_the_fence() -> None:
 
 
 def test_the_feed_projection_holds_no_streamlit() -> None:
-    """The projection is where the bugs are, and it is tested headlessly. An
-    import of Streamlit here would make that impossible without a browser."""
+    """The projection is where the bugs are, and it is tested headlessly."""
     assert "streamlit" not in roots(imported(SHIFT / "ui" / "feed.py"))
 
 
 def test_the_record_holds_nothing_but_serialisation() -> None:
-    """A record is read by a process with no world and no UI. Anything it
-    imports has to be installed wherever it is read."""
+    """A record is read by a process with no world and no UI."""
     assert roots(imported(SHIFT / "duty" / "record.py")) <= {
         "__future__",
         "json",

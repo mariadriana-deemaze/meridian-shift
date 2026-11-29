@@ -16,20 +16,7 @@ MAY_APPROVE_IN_SESSION = frozenset({"incident-manager"})
 
 
 def authorize(request: ActionRequest, ledger: Ledger | None = None) -> Verdict:
-    """Decide over the facts `describe_action` collected, and derive nothing.
-
-    The facts are gathered outside the model and outside this gate on purpose.
-    Re-deriving whether a target is critical, or what time it is, would give
-    the policy a second opinion to disagree with, and the two would drift.
-
-    An approval is never awaited. The approver is a person, no run blocks on
-    one, so an action needing an approval it does not have is refused here and
-    the report declares the gap.
-
-    `ledger` is the one fact an `ActionRequest` cannot carry: when the approval
-    was granted. Without it expiry is simply not judged, which is honest — a
-    run that never requested anything has nothing to expire.
-    """
+    """Decide over the facts `describe_action` collected, and derive nothing."""
     if request.component is None:
         return _no(
             f"{request.action} does not resolve {request.target} to a component of this world; "

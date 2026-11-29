@@ -1,16 +1,3 @@
-"""Is the gateway serving?
-
-    python -m shift.gateway.health
-
-A module and not `curl`, for the same reason the world's is: the runtime image
-is slim and has none. Standard library only.
-
-Healthy means the gateway answers. It deliberately does not mean the upstreams
-do — the gateway resolves their catalogues at connect time, so a gateway that
-reported unhealthy whenever an upstream hiccuped would take the whole stack
-down for something it can recover from.
-"""
-
 from __future__ import annotations
 
 import socket

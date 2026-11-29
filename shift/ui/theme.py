@@ -1,14 +1,4 @@
-"""DESIGN.md, read rather than retyped.
-
-`DESIGN.md` carries its tokens as YAML front matter, which is the whole reason
-it has front matter: one source for the deck and for this UI. Copying the hex
-values into Python would drift, and the drift would be invisible — a card the
-wrong green looks deliberate.
-
-So this module parses the file at import. `pyyaml` is already a dependency and
-the file ships with the repo, so there is nothing to install and nothing to
-generate.
-"""
+"""DESIGN.md, read rather than retyped."""
 
 from __future__ import annotations
 
@@ -27,11 +17,9 @@ Tag = Literal[
     "TOOL", "CONTRACT", "MEMORY", "ACTION", "CONFIRMED", "REJECTED", "FAILED", "OPEN", "GAP"
 ]
 
-# One card per seat, plus `código` — which DESIGN.md is explicit is *not* an
-# agent. It is where a control refusal lands, and there are five controls to
-# attribute. `baseline` is the single agent of `shift/operator/baseline.py`:
-# never on the board at the same time as the three seats, but it owns rows the
-# feed must attribute to something, so it is a seat here.
+# One card per seat, plus `código`, which DESIGN.md is explicit is not an
+# agent: it is where a control refusal lands. `baseline` owns rows the feed
+# must attribute to something, so it is a seat here.
 SEATS: tuple[str, ...] = ("lead", "triage", "resolver", "code", "baseline")
 SEAT_LABEL: dict[str, str] = {
     "lead": "Lead",
@@ -51,10 +39,8 @@ SEAT_ROLE: dict[str, str] = {
 
 
 # Flat line icons, inline rather than an emoji or an icon font. An emoji is
-# whatever the viewer's OS decides it is — colour, weight and baseline all vary
-# — and Streamlit's Material Symbols belongs to Streamlit, so borrowing the
-# family name would break the day it changes. These inherit `currentColor`, so
-# they take the card's state colour for free.
+# whatever the viewer's OS decides, and Streamlit's Material Symbols belongs to
+# Streamlit. These inherit `currentColor`.
 ICON_MODEL = (
     '<svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" '
     'stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round">'

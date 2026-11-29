@@ -1,16 +1,4 @@
-"""The operator reaches tools over MCP and mirrors the trace.
-
-The operator holds no simulator. It learns the world's step numbers from the
-results it is handed and accumulates a mirror of the trace from them. The
-mirror is derived and never authoritative (`plan.md` §7.3) — which is exactly
-why it has to be able to say "I was told nothing".
-
-The two end-to-end tests drive a real `Agent`, because `process_tool_call` is
-only reached on the path the agent takes; `direct_call_tool` is the function
-that callback is handed, so calling it directly tests the mirror not at all.
-The model is a `FunctionModel`, so there is no key and no request
-(`00-main.md` §6). Scripted models proper arrive at `02-first-line/08`.
-"""
+"""The operator reaches tools over MCP and mirrors the trace."""
 
 from __future__ import annotations
 
@@ -50,8 +38,7 @@ def test_the_mirror_records_the_worlds_step_number() -> None:
 
 
 def test_a_result_with_no_step_number_is_not_mirrored() -> None:
-    """Review Focus 1. A mirror that invents a step number produces a
-    `justified` verdict with nothing under it, so the absence is a value."""
+    """Review Focus 1."""
     mirror = TraceMirror()
     mirror.record(READ, SETTLEMENT, {"values": []})
     assert mirror.step_for(READ, SETTLEMENT) is None
@@ -59,9 +46,9 @@ def test_a_result_with_no_step_number_is_not_mirrored() -> None:
 
 
 def test_a_read_that_failed_is_not_evidence() -> None:
-    """`evaluate.py:152-158` counts a read only when `call.error is None`, so a
-    mirror offering a failed read as evidence would have the operator cite a
-    step its own scorer refuses to count."""
+    """`evaluate.py:152-158` counts a read only when `call.error is None`, so a mirror offering
+    a failed read as evidence would have the operator cite a step its own scorer refuses to
+    count."""
     mirror = TraceMirror()
     mirror.record(READ, SETTLEMENT, {"step": 1, "tick": 2, "error": "timed out"})
     assert mirror.step_for(READ, SETTLEMENT) is None
@@ -85,9 +72,7 @@ def test_the_same_tool_on_a_different_target_is_a_different_step() -> None:
 
 
 def test_every_server_becomes_its_own_toolset() -> None:
-    """Three endpoints, not one. Before the gateway the servers are three
-    addresses; afterwards every entry is the gateway and its namespaces route
-    (`00-main.md` §4)."""
+    """Three endpoints, not one."""
     toolsets = toolsets_for("baseline", ENDPOINTS, dict.fromkeys(SERVERS, "token"), TraceMirror())
     assert [toolset.id for toolset in toolsets] == SERVERS
     assert [toolset.client.transport.url for toolset in toolsets] == list(ENDPOINTS.values())
@@ -106,15 +91,7 @@ async def test_the_mirror_matches_the_authoritative_trace() -> None:
 
 @pytest.mark.anyio
 async def test_every_call_of_a_turn_that_asked_for_several_carries_its_step() -> None:
-    """A real model puts several tool calls in one turn and they run at once.
-
-    The stamp found its own trace entry by comparing the trace's length around
-    the call, so in a batch only the one that returned first was numbered and
-    the rest of the turn reached the model with no step to cite — reads that
-    happened, which `justified` then cannot judge. Over HTTP the transport
-    serialises the batch and hides this; the arms go through the in-process
-    gateway, where nothing does.
-    """
+    """A real model puts several tool calls in one turn and they run at once."""
     incident = open_incident(CASE)
     mirror = TraceMirror()
     servers = build_local_servers(incident.tools)
@@ -127,9 +104,7 @@ async def test_every_call_of_a_turn_that_asked_for_several_carries_its_step() ->
 
 @pytest.mark.anyio
 async def test_the_mirror_captures_the_counter_the_run_is_filling() -> None:
-    """What the record falls back to when a run raises before producing a
-    result. A delegating arm spends most of its requests inside its seats, and
-    summing the top-level messages misses every one of them."""
+    """What the record falls back to when a run raises before producing a result."""
     incident = open_incident(CASE)
     mirror = TraceMirror()
     assert mirror.spent is None, "nothing has run yet"
@@ -141,9 +116,7 @@ async def test_the_mirror_captures_the_counter_the_run_is_filling() -> None:
 
 @pytest.mark.anyio
 async def test_the_seat_and_the_token_are_presented_on_every_request() -> None:
-    """The gateway resolves the seat from the presented identity
-    (`plan.md` §7.5). Nothing reads the header until `04-24x7/03`, so this is
-    the only thing holding it in place until then."""
+    """The gateway resolves the seat from the presented identity (`plan.md` §7.5)."""
     incident = open_incident(CASE)
     seen: list[dict[str, str]] = []
     async with agent_over(incident, "triage", TraceMirror(), spy=seen) as (agent, tokens):
@@ -157,7 +130,7 @@ READS = [{"device": "settlement"}, {"device": "market-data"}]
 
 
 def script(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
-    """Read each component once, then stop. No key, no request, no model."""
+    """Read each component once, then stop."""
     done = sum(
         1 for message in messages for part in message.parts if part.part_kind == "tool-return"
     )
@@ -193,13 +166,7 @@ def at_once(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
 async def agent_over(
     incident: Any, seat: str, mirror: TraceMirror, spy: list[dict[str, str]] | None = None
 ) -> AsyncIterator[tuple[Agent[None, str], dict[str, str]]]:
-    """An agent on production's own toolsets, with only the socket replaced.
-
-    The endpoint, the bearer token and the seat header are the ones
-    `toolsets_for` set, so what reaches the server is what the containers would
-    send — see `tests/conftest.py` for why no port opens, and for what this
-    cannot catch.
-    """
+    """An agent on production's own toolsets, with only the socket replaced."""
     tokens = mint_tokens(incident)
     servers = build_http_servers(incident, tokens)
     toolsets = toolsets_for(seat, {"monitoring": ENDPOINTS["monitoring"]}, tokens, mirror)
@@ -215,9 +182,7 @@ async def agent_over(
 
 
 def test_the_runs_mirror_does_not_outlive_the_run() -> None:
-    """A shift works several incidents in one process. A mirror left set by
-    the first would have the second's calls attributed to the seats that made
-    the first one's, and both records would be wrong while looking full."""
+    """A shift works several incidents in one process."""
     from shift.operator.client import current_mirror, filling
 
     with filling() as mine:
@@ -226,8 +191,7 @@ def test_the_runs_mirror_does_not_outlive_the_run() -> None:
 
 
 def test_an_arm_built_outside_a_run_still_gets_a_mirror() -> None:
-    """Fresh rather than refused. A test asking what a seat is offered has no
-    runner to report to and should not need one."""
+    """Fresh rather than refused."""
     from shift.operator.client import current_mirror
 
     assert current_mirror().calls == []

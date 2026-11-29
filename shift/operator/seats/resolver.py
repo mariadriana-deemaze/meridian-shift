@@ -1,14 +1,4 @@
-"""Resolver: acts on a cause somebody else affirmed, and remembers nothing.
-
-It holds the two action tools and the reads that confirm an effect landed. No
-memory tool, by design: a seat that could recall is a seat that can justify an
-action from something it read yesterday, and the only thing that may justify an
-action here is the finding it was dispatched with.
-
-It is the cheap model, and that is a reasonable bet rather than a saving taken
-out of the part that reasons. Its job is narrow — apply the remedy named for an
-affirmed cause, cite what the finding cited, and confirm.
-"""
+"""Resolver: acts on a cause somebody else affirmed, and remembers nothing."""
 
 from __future__ import annotations
 
@@ -99,35 +89,19 @@ def toolsets(
 
 
 def _team(deps: IncidentDeps) -> str:
-    """Whose notes `operations` would answer with.
-
-    The Resolver is offered no memory tool — the gateway's seat table is what
-    withholds them — but it needs the rest of that server: the status of an
-    action, the runbooks, and the approval it has to ask for. Leaving the store
-    out dropped the whole server and took those with it.
-    """
+    """Whose notes `operations` would answer with."""
     return str(deps.identity.get("team", ""))
 
 
 async def _not_gated(ctx: Any, tool: Any) -> bool:
-    """Hide the raw action tools; the gated ones of the same name replace them.
-
-    Matched on the bare half of the namespaced name, because through the
-    gateway a tool arrives as `deployments.restart_workload`. Comparing the
-    whole string against a bare name would match nothing and leave the model
-    holding both the raw tool and the gated one.
-    """
+    """Hide the raw action tools; the gated ones of the same name replace them."""
     return tool.name.rpartition(".")[2] not in GATED
 
 
 def _actions(
     door: MCPToolset[Any], mirror: TraceMirror, ledger: Ledger
 ) -> FunctionToolset[IncidentDeps]:
-    """The two action tools, each gated before the call leaves.
-
-    One toolset now rather than a dict keyed by server: everything goes
-    through the gateway, and the server is the first half of the tool's name.
-    """
+    """The two action tools, each gated before the call leaves."""
     deployments = door
 
     async def restart_workload(

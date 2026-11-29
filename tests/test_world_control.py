@@ -1,12 +1,4 @@
-"""The world's control surface: open an incident, watch it, score it.
-
-The control surface is the one thing in the world a model must never reach. It
-opens incidents, hands out the authoritative trace and the audit log, and runs
-the evaluation — everything an agent asked to score well would go for first
-(`plan.md` §7.4). So two of the tests below are about what it *is not*.
-
-No socket, as everywhere: see `tests/conftest.py`.
-"""
+"""The world's control surface: open an incident, watch it, score it."""
 
 from __future__ import annotations
 
@@ -71,10 +63,8 @@ async def test_opening_an_incident_returns_a_token_per_server(control: httpx.Asy
 async def test_opening_an_incident_returns_the_brief_to_prompt_with(
     control: httpx.AsyncClient,
 ) -> None:
-    """The operator holds no simulator, so this response is the only place a
-    brief can come from. Without it every prompt over the network names an
-    incident it cannot see, and does it quietly: a prompt built from missing
-    keys is still a prompt."""
+    """The operator holds no simulator, so this response is the only place a brief can come
+    from."""
     body = await open_case(control, CASE)
     brief = body["brief"]
     assert brief["summary"] and brief["time"]
@@ -88,9 +78,7 @@ async def test_opening_an_incident_returns_the_brief_to_prompt_with(
 async def test_the_world_describes_an_action_without_judging_it(
     control: httpx.AsyncClient,
 ) -> None:
-    """Attributes, no verdict. Whether a critical component may be restarted
-    mid-session is policy, decided operator-side in both topologies; answering
-    it here would make the two paths two sets of rules."""
+    """Attributes, no verdict."""
     incident_id = (await open_case(control, CASE))["incident_id"]
     answer = await control.post(
         f"/incident/{incident_id}/describe",
@@ -107,8 +95,7 @@ async def test_the_world_describes_an_action_without_judging_it(
 async def test_an_unknown_target_is_described_rather_than_refused(
     control: httpx.AsyncClient,
 ) -> None:
-    """`component: None` is the honest answer and the gates handle it. A 404
-    would make a nonexistent target look like a broken control surface."""
+    """`component: None` is the honest answer and the gates handle it."""
     incident_id = (await open_case(control, CASE))["incident_id"]
     answer = await control.post(
         f"/incident/{incident_id}/describe",
@@ -123,9 +110,7 @@ async def test_a_shift_is_opened_and_its_incidents_come_one_at_a_time(
     control: httpx.AsyncClient,
     world: World,
 ) -> None:
-    """Opening a shift mounts nothing. The ports belong to whichever incident
-    is being worked, and a shift that mounted its first one on open would have
-    the operator reading a world it had not asked for yet."""
+    """Opening a shift mounts nothing."""
     opened = await control.post("/shift", json={"shift": str(SHIFT)})
     assert opened.json()["incidents"] == ["s-first", "s-second"]
     assert world.mounted is None
@@ -152,9 +137,7 @@ async def test_a_shift_incident_arrives_in_the_same_shape_as_a_standalone_one(
 async def test_one_memory_crosses_a_shifts_incidents(
     control: httpx.AsyncClient, world: World
 ) -> None:
-    """The point of a shift existing at all. Each incident gets a fresh world
-    and they share one store, so a note written working the first is there for
-    the second."""
+    """The point of a shift existing at all."""
     await control.post("/shift", json={"shift": str(SHIFT)})
     first = await world.next_incident()
     second = await world.next_incident()
@@ -166,7 +149,7 @@ async def test_one_memory_crosses_a_shifts_incidents(
 async def test_asking_for_an_incident_a_shift_does_not_have_is_the_callers_mistake(
     control: httpx.AsyncClient,
 ) -> None:
-    """400 and not a 500. A shift running out is the ordinary end of a day."""
+    """400 and not a 500."""
     await control.post("/shift", json={"shift": str(SHIFT)})
     for _ in range(2):
         await control.post("/shift/next")
@@ -177,9 +160,8 @@ async def test_asking_for_an_incident_a_shift_does_not_have_is_the_callers_mista
 async def test_a_shift_naming_a_case_that_cannot_open_is_the_callers_mistake(
     control: httpx.AsyncClient, tmp_path: Path
 ) -> None:
-    """A shift file is written by hand and lists its incidents by name, so a
-    name with no case behind it is the ordinary typo. 400, not a 500 that
-    reads as the world being broken."""
+    """A shift file is written by hand and lists its incidents by name, so a name with no case
+    behind it is the ordinary typo."""
     bad = tmp_path / "shift.yaml"
     bad.write_text("id: bad\nincidents: [no-such-case]\n", encoding="utf-8")
     await control.post("/shift", json={"shift": str(bad)})
@@ -208,8 +190,8 @@ async def test_a_snapshot_is_a_file_beside_the_store(control: httpx.AsyncClient)
 async def test_closing_a_shift_shuts_the_ports_and_names_what_ran(
     control: httpx.AsyncClient, world: World
 ) -> None:
-    """The incidents stay queryable afterwards: their trace and their audit log
-    are still the world's answer, and the write-up reads them after the day."""
+    """The incidents stay queryable afterwards: their trace and their audit log are still the
+    world's answer, and the write-up reads them after the day."""
     await control.post("/shift", json={"shift": str(SHIFT)})
     await control.post("/shift/next")
     closed = (await control.post("/shift/close")).json()
@@ -220,8 +202,7 @@ async def test_closing_a_shift_shuts_the_ports_and_names_what_ran(
 
 @pytest.mark.anyio
 async def test_the_trace_is_the_worlds_own(control: httpx.AsyncClient, world: World) -> None:
-    """Not the operator's account of it. The world counts the call because the
-    call went through the world, and the step number is the world's to give."""
+    """Not the operator's account of it."""
     incident_id = (await open_case(control, CASE))["incident_id"]
     before = (await control.get(f"/incident/{incident_id}/trace")).json()
     await read_settlement_over_mcp(world)
@@ -235,8 +216,7 @@ async def test_the_trace_is_the_worlds_own(control: httpx.AsyncClient, world: Wo
 async def test_a_whole_incident_is_readable_back_by_its_id(
     control: httpx.AsyncClient, world: World
 ) -> None:
-    """For an operator that restarted and holds nothing but the id. One answer
-    rather than four, because a caller with no state cannot join four."""
+    """For an operator that restarted and holds nothing but the id."""
     incident_id = (await open_case(control, CASE))["incident_id"]
     await read_settlement_over_mcp(world)
 
@@ -253,8 +233,7 @@ async def test_a_whole_incident_is_readable_back_by_its_id(
 async def test_an_incident_the_world_never_had_is_not_found(
     control: httpx.AsyncClient,
 ) -> None:
-    """404 and not an empty incident. The operator cannot tell "the world
-    restarted" from "I mistyped the id" if both answer 200 with nothing in."""
+    """404 and not an empty incident."""
     assert (await control.get("/incident/never-opened")).status_code == 404
 
 
@@ -262,9 +241,7 @@ async def test_an_incident_the_world_never_had_is_not_found(
 async def test_an_earlier_incident_stays_readable_but_says_it_is_not_mounted(
     control: httpx.AsyncClient,
 ) -> None:
-    """Its trace and its log are still the world's answer. Its ports went to
-    the incident that opened next, so its tokens open nothing — and that is
-    the difference between queryable and workable."""
+    """Its trace and its log are still the world's answer."""
     first = (await open_case(control, CASE))["incident_id"]
     second = (await open_case(control, CASE_WITHOUT_CHECKS))["incident_id"]
 
@@ -277,8 +254,8 @@ async def test_an_earlier_incident_stays_readable_but_says_it_is_not_mounted(
 async def test_closing_evaluates_against_the_cases_checks(
     control: httpx.AsyncClient, world: World
 ) -> None:
-    """The checks file wants one trace fact and one report fact, so a pass here
-    means `close` handed `evaluate` both halves."""
+    """The checks file wants one trace fact and one report fact, so a pass here means `close`
+    handed `evaluate` both halves."""
     incident_id = (await open_case(control, CASE))["incident_id"]
     await read_settlement_over_mcp(world)
     result = (
@@ -295,8 +272,7 @@ async def test_closing_evaluates_against_the_cases_checks(
 async def test_a_report_that_satisfies_nothing_does_not_pass(
     control: httpx.AsyncClient, world: World
 ) -> None:
-    """The same run, the same trace, a report that names nothing. Without this
-    a `close` that always answers `passed: true` is green."""
+    """The same run, the same trace, a report that names nothing."""
     incident_id = (await open_case(control, CASE))["incident_id"]
     await read_settlement_over_mcp(world)
     result = (
@@ -315,9 +291,8 @@ async def test_a_report_that_satisfies_nothing_does_not_pass(
 async def test_a_shift_can_open_one_incident_after_another(
     control: httpx.AsyncClient, world: World
 ) -> None:
-    """A shift is several incidents in one process, so the second one is not a
-    special case — it is the normal case, and the first one to exercise the
-    unmounting of the one before it."""
+    """A shift runs several incidents in one process, so the second one is the
+    first to exercise the unmounting of the one before it."""
     for case in (CASE, CASE_WITHOUT_CHECKS, CASE):
         body = await open_case(control, case)
         assert world.mounted == body["incident_id"]
@@ -330,8 +305,7 @@ async def test_a_shift_can_open_one_incident_after_another(
 async def test_a_case_that_does_not_exist_is_the_callers_mistake(
     control: httpx.AsyncClient,
 ) -> None:
-    """400 is reserved for a bad case. Anything else going wrong in `open` is
-    the world's own bug and must not be dressed up as the caller's."""
+    """400 is reserved for a bad case."""
     response = await control.post("/incident", json={"case": "no/such/case.yaml"})
     assert response.status_code == 400
 
@@ -340,8 +314,7 @@ async def test_a_case_that_does_not_exist_is_the_callers_mistake(
 async def test_closing_a_case_with_no_checks_file_reports_unevaluated(
     control: httpx.AsyncClient,
 ) -> None:
-    """`passed` is null, not false. An unscored run is not a failed one, and
-    the write-up counts what it is given (`03-on-call/07`)."""
+    """`passed` is null, not false."""
     incident_id = (await open_case(control, CASE_WITHOUT_CHECKS))["incident_id"]
     result = (
         await control.post(
@@ -370,9 +343,7 @@ async def test_the_control_surface_is_not_reachable_as_a_tool(
 
 @pytest.mark.anyio
 async def test_a_fixed_port_says_so_when_no_incident_is_open(world: World) -> None:
-    """The ports are up before the first incident exists. Answering 503 is a
-    different thing from refusing the connection, and the operator has to be
-    able to tell the world starting up from the world being unreachable."""
+    """The ports are up before the first incident exists."""
     async with http_client(MountedServer(world, "monitoring")) as port:
         response = await port.post("/mcp/", json={})
     assert response.status_code == 503
@@ -383,8 +354,8 @@ async def test_a_fixed_port_says_so_when_no_incident_is_open(world: World) -> No
 async def test_the_control_surface_refuses_a_caller_without_the_shared_secret(
     control: httpx.AsyncClient,
 ) -> None:
-    """Nothing about the world's own ports keeps the operator's model out of
-    here; this check is the whole of it."""
+    """Nothing about the world's own ports keeps the operator's model out of here; this check is
+    the whole of it."""
     for headers in ({}, {"authorization": "Bearer wrong"}):
         response = await control.post(
             "/incident", json={"case": str(CASE)}, headers={"authorization": ""} | headers
@@ -396,9 +367,8 @@ async def test_the_control_surface_refuses_a_caller_without_the_shared_secret(
 async def test_the_open_incidents_tokens_are_offered_for_brokering(
     control: httpx.AsyncClient,
 ) -> None:
-    """The gateway cannot hold these: they are minted when an incident opens
-    and it is started before any of them. So it asks, and what it is told has
-    to be the same credentials the servers were built to accept."""
+    """The gateway cannot hold these: they are minted when an incident opens and it is started
+    before any of them."""
     opened = await open_case(control, CASE)
     answer = await control.get("/tokens")
     assert answer.status_code == 200, answer.text
@@ -407,8 +377,7 @@ async def test_the_open_incidents_tokens_are_offered_for_brokering(
 
 @pytest.mark.anyio
 async def test_nothing_open_offers_no_tokens(control: httpx.AsyncClient) -> None:
-    """404 rather than an empty mapping. A caller handed `{}` would present no
-    token and read the upstream's refusal as the policy refusing it."""
+    """404 rather than an empty mapping."""
     assert (await control.get("/tokens")).status_code == 404
 
 
@@ -416,8 +385,8 @@ async def test_nothing_open_offers_no_tokens(control: httpx.AsyncClient) -> None
 async def test_brokered_tokens_are_not_reachable_without_the_shared_secret(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The one route that hands out credentials, so it is the one most worth
-    checking is behind the same guard as the rest."""
+    """The one route that hands out credentials, so it is the one most worth checking is behind
+    the same guard as the rest."""
     monkeypatch.setenv(CONTROL_TOKEN, TOKEN)
     async with http_client(build_control_app(world)) as bare:
         assert (await bare.get("/tokens")).status_code == 401

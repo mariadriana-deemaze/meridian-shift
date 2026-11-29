@@ -1,21 +1,4 @@
-"""Who may call what, with which arguments, and whether it is still that tool.
-
-Three questions, and they are genuinely different:
-
-- `SEAT_TOOLS` — may this seat call this name at all.
-- `SEAT_PREDICATES` — may it carry these arguments. One vendor tool is two
-  canonical actions depending on one of them, so a name-only list cannot keep
-  the service-wide restart away from the Resolver.
-- `LOCKED` — is this still the tool that was approved. A case can rewrite an
-  approved tool's description, and the seat, the server and the name all stay
-  the same, so neither of the other two can see it.
-
-Every name here is spelled the way the world's trace spells it:
-`monitoring.get_device_datapoints`. The gateway mounts with an explicit
-rename to match, because `mount(namespace=...)` would produce
-`monitoring_get_device_datapoints` and leave the policy, the trace and every
-check file using two vocabularies for one tool.
-"""
+"""Who may call what, with which arguments, and whether it is still that tool."""
 
 from __future__ import annotations
 
@@ -87,8 +70,8 @@ VENDOR_READS = TICKET_READS | MONITORING_READS | DEPLOYMENT_READS
 
 # Writes that are not the two canonical actions: commenting, assigning,
 # acknowledging, promoting. They reach no seat but the baseline, which is what
-# "wider scope, same controls" means — the comparison is between structures,
-# so handicapping the baseline's reach would measure the handicap.
+# "wider scope, same controls" means. Handicapping its reach would measure the
+# handicap.
 VENDOR_WRITES = frozenset(
     {
         f"{TICKETS}.transition_issue",
@@ -127,20 +110,15 @@ SEAT_TOOLS: dict[str, frozenset[str]] = {
 
 
 def needs_instance(arguments: dict[str, Any]) -> str | None:
-    """`restart_workload` without an instance restarts the whole service.
-
-    One vendor tool, two canonical actions, chosen by one argument. A name-only
-    allow-list would hand the Resolver the widest move in the system while
-    looking as though it had not.
-    """
+    """`restart_workload` without an instance restarts the whole service."""
     if not arguments.get("instance"):
         return "instance_required"
     return None
 
 
 def needs_idempotency_key(arguments: dict[str, Any]) -> str | None:
-    """The vendor tool accepts `None` and passes it straight to the executor,
-    and `meridian/` is not ours to tighten — so the demand lives here."""
+    """The vendor tool accepts `None` and passes it to the executor, and
+    `meridian/` is not ours to tighten, so the demand lives here."""
     if not arguments.get("idempotency_key"):
         return "idempotency_key_required"
     return None
@@ -153,8 +131,8 @@ SEAT_PREDICATES: dict[str, dict[str, list[Predicate]]] = {
     }
     for seat in ("lead", "triage", "resolver")
 }
-# The baseline may take the service-wide restart — that is the comparison, and
-# it still has to say which call it is making.
+# The baseline may take the service-wide restart, which is the comparison. It
+# still has to say which call it is making.
 SEAT_PREDICATES[BASELINE] = {
     f"{DEPLOYMENTS}.restart_workload": [needs_idempotency_key],
     f"{DEPLOYMENTS}.rollback_deployment": [needs_idempotency_key],
@@ -172,11 +150,7 @@ def allowed(seat: str, tool: str) -> bool:
 
 
 def approved(server: str, tool: str, description: str | None) -> bool:
-    """Is this still the tool the lock recorded?
-
-    A miss refuses. A gateway whose lock file went missing should stop, not
-    wave everything through on the grounds that it knows nothing.
-    """
+    """Is this still the tool the lock recorded?"""
     expected = LOCKED.get((server, tool))
     return expected is not None and expected == fingerprint(description)
 

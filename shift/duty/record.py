@@ -1,13 +1,4 @@
-"""One incident's run, as it is written to disk and read back.
-
-Serialisation only. Nothing here imports the simulator, because a record is
-read long after the run that produced it — by the write-up, by the UI, and by
-a process holding no world at all.
-
-There is no timestamp on a record. Two runs of one case have to be comparable
-byte for byte, which they cannot be if either carries a clock, so the timestamp
-lives in the directory name the runner chooses.
-"""
+"""One incident's run, as it is written to disk and read back."""
 
 from __future__ import annotations
 
@@ -21,22 +12,7 @@ Verdict = Literal["pass", "fail"]
 
 @dataclass
 class IncidentRecord:
-    """Everything the write-up and the replay are allowed to know.
-
-    `version` and `commit` are stamped when the run starts. A record that
-    cannot say which milestone produced it leaves the write-up's version
-    column empty, and by the time anyone reads it the working tree has moved
-    on.
-
-    `models` is keyed by seat even while there is one of them. A single model
-    id would stop telling the two arms apart the moment they stop sharing one.
-
-    `refusals` is here because nothing else can carry one. A gate stops the
-    call before it leaves, so the world's trace never saw it and the action log
-    has nothing to show: the refusal exists only in what the model was handed
-    back. Without it a replay shows a run that did less, rather than a run that
-    was stopped — which is the one thing this system is built to demonstrate.
-    """
+    """Everything the write-up and the replay are allowed to know."""
 
     incident_id: str
     arm: Arm
@@ -49,11 +25,6 @@ class IncidentRecord:
     models: dict[str, str] = field(default_factory=dict)
     effects: list[dict[str, Any]] = field(default_factory=list)
     refusals: list[dict[str, Any]] = field(default_factory=list)
-    # Step number to the seat that made that call. The world's trace cannot
-    # say — `ToolCall` has no such field and `meridian/tools.py` is not ours
-    # to widen — so the operator's mirror reports it, keyed by the step the
-    # world gave. Without it a three-seat replay draws every row on one card
-    # and the arm that fans out looks exactly like the one that does not.
     seats: dict[str, str] = field(default_factory=dict)
     memory_after: list[dict[str, Any]] = field(default_factory=list)
     # Seconds in the agent loop: first message out to last message in. World
@@ -81,22 +52,7 @@ class IncidentRecord:
 
 @dataclass
 class ShiftRecord:
-    """One day, its incidents, and what it leaves for the next one.
-
-    The incidents keep their own verdicts. A single verdict for a day cannot
-    say which incident went wrong, and the comparison this project exists to
-    make needs the detail.
-
-    `handover` is what the day leaves for the next one, under two keys. A
-    note the shift superseded is not part of what carries forward — the whole
-    of the second incident is correcting one — so `memory` holds the active
-    notes and `retired` holds the ones the day took out of service. Listing
-    both under `memory` had the record overstating the handover and the replay
-    showing a corrected note as though it still stood.
-
-    `snapshots` are strings. `to_json` is strict, so a `Path` raises here
-    rather than becoming something that no longer reads back.
-    """
+    """One day, its incidents, and what it leaves for the next one."""
 
     shift_id: str
     arm: Arm
@@ -132,15 +88,7 @@ VOLATILE = frozenset({"latency"})
 
 
 def comparable(record: IncidentRecord | ShiftRecord) -> str:
-    """A record with the volatile fields dropped, for comparing two runs.
-
-    The determinism gate wants byte equality and the decision rule wants a
-    clock, and a record cannot have both unless the exception is named. This
-    is the exception, in one place, enumerated.
-
-    A shift is compared the same way, incident by incident, so adding a day to
-    the gate does not mean a second list of what to ignore.
-    """
+    """A record with the volatile fields dropped, for comparing two runs."""
     data = json.loads(record.to_json())
     for incident in data.get("incidents", []):
         _drop(incident)

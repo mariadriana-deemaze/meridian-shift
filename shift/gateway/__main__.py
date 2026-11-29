@@ -1,17 +1,4 @@
-"""`python -m shift.gateway`, and the two commands beside it.
-
-    python -m shift.gateway            # serve on :8080
-    python -m shift.gateway lock       # regenerate catalogue.lock.json
-    python -m shift.gateway seats      # print each seat's catalogue
-
-The lock is generated, never hand-written: a fingerprint typed by a person is
-a fingerprint of whatever they believed the description said.
-
-`seats` exists because the alternative was a paragraph of README teaching
-somebody `StreamableHttpTransport` to answer "what can Triage see". It lists
-through `build_gateway`, so what it prints is what the policy will decide, not
-a second reading of `SEAT_TOOLS`.
-"""
+"""`python -m shift.gateway`, and the two commands beside it."""
 
 from __future__ import annotations
 
@@ -52,18 +39,7 @@ def upstreams() -> dict[str, str]:
 
 
 def catalogues(case: Path | None = None) -> dict[str, list[str]]:
-    """What each seat is offered, through the door that will judge it.
-
-    Over the network when `SHIFT_UPSTREAM_*` names the world, in this process
-    from a case otherwise. Both build the same `SeatPolicy`, so neither is a
-    second opinion about the seat table — which a command that read
-    `SEAT_TOOLS` and printed it would be.
-
-    Remotely this needs an incident open, and opens one if none is. Each
-    server accepts a token minted when an incident does, so an idle world has
-    nothing for the door to pass on and every seat lists nothing. That is
-    correct and it reads exactly like a broken gateway.
-    """
+    """What each seat is offered, through the door that will judge it."""
     from shift.gateway.policy import SEAT_TOOLS
 
     found = upstreams()
@@ -111,11 +87,7 @@ def _remote_listing(found: dict[str, str], case: Path | None) -> Any:
 
 
 def _ensure_open(case: Path | None) -> None:
-    """Open an incident unless the world already has one.
-
-    Through the control surface, which is the only thing that can: the tokens
-    are minted there and no model may reach it.
-    """
+    """Open an incident unless the world already has one."""
     import httpx2
 
     base = os.getenv("SHIFT_CONTROL_URL", "http://world:8000").rstrip("/")
@@ -184,16 +156,7 @@ def serve() -> None:
 
 
 def _served(gateway: Any) -> Any:
-    """The MCP app, with the relayed control paths beside it.
-
-    One port, two surfaces. The MCP one is the door a model speaks through;
-    the other is the lifecycle the duty runner drives, which the operator can
-    no longer reach directly now that the world is on an internal network.
-
-    Mounted so the MCP app keeps its own lifespan — the streamable-http
-    session manager starts there, and a parent app that swallowed it would
-    serve a gateway whose tools never initialise.
-    """
+    """The MCP app, with the relayed control paths beside it."""
     from starlette.applications import Starlette
     from starlette.routing import Mount
 

@@ -1,14 +1,4 @@
-"""A two-seat harness, for testing a budget that no real seat exists to spend.
-
-One delegating agent and one delegate, both scripted. The per-seat budget lands
-before `shift/operator/seats/` does, and a budget cannot be tested without a
-fan-out — so this is the smallest fan-out that is one: a lead that calls a
-delegate as a tool, and a delegate that answers.
-
-It is a fixture and not a seat. What it proves is that the limit is applied per
-agent and the usage summed afterwards, which is a property of `run_incident`
-rather than of any particular arrangement of seats.
-"""
+"""A two-seat harness, for testing a budget that no real seat exists to spend."""
 
 from __future__ import annotations
 
@@ -32,7 +22,7 @@ LOOKUP = "_look_it_up"
 FINAL = "final_result"
 
 # How many times the lead asks before it reports. The delegate takes two
-# requests whatever happens — one to look something up, one to answer — so a
+# requests whatever happens, one to look something up, one to answer, so a
 # budget of one is a budget that bites.
 ROUNDS = 3
 
@@ -47,19 +37,7 @@ def build_prompt(brief: Mapping[str, Any], deps: IncidentDeps) -> str:
 
 def build_toolsets(deps: IncidentDeps) -> list[AbstractToolset[IncidentDeps]]:
     async def ask_the_delegate(ctx: RunContext[IncidentDeps], question: str) -> str:
-        """Hand the question to the delegate, under the delegate's own budget.
-
-        Two things have to be true at once, and they pull against each other.
-
-        `usage=ctx.usage` is what makes the delegate's tokens reach the
-        parent's total. Without it the fan-out is invisible to `result.usage`
-        and the undercount the edit exists to fix moves one layer out.
-
-        But a shared counter already holds what the lead spent, so a bare
-        `request_limit=12` is a cap on the whole run rather than an allowance
-        for this seat. Adding the allowance to what is already spent is what
-        makes it per-seat again.
-        """
+        """Hand the question to the delegate, under the delegate's own budget."""
         spent = ctx.usage.requests
         allowance = budget_for(ctx.deps, DELEGATE)
         delegate = Agent(
@@ -91,14 +69,14 @@ def after_run(report: Any, deps: IncidentDeps) -> None:
 
 
 def budget_for(deps: IncidentDeps, seat: str, fallback: int = 20) -> int:
-    """What this seat may spend. Absent from the dict means the default."""
+    """What this seat may spend."""
     budgets = getattr(deps, "budgets", None) or {}
     value = budgets.get(seat, fallback)
     return int(value) if isinstance(value, int) else fallback
 
 
 def leading() -> FunctionModel:
-    """Ask a few times, then report. Each ask is one model request."""
+    """Ask a few times, then report."""
 
     def model(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
         asked = sum(
@@ -115,19 +93,12 @@ def leading() -> FunctionModel:
 
 
 async def _look_it_up(thing: str) -> str:
-    """Something the delegate has to call before it can answer.
-
-    A text part is already a final output for `output_type=str`, so a delegate
-    that only ever returns text finishes in one request and no budget of one
-    can bite it. A tool call forces a second turn, which is what makes the
-    exhaustion test exercise exhaustion.
-    """
+    """Something the delegate has to call before it can answer."""
     return f"{thing} looks ordinary"
 
 
 def _answering() -> FunctionModel:
-    """Look one thing up, then answer. Two requests, so a budget of one is
-    exceeded rather than merely tight."""
+    """Look one thing up, then answer."""
 
     def model(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
         looked = any(

@@ -1,14 +1,4 @@
-"""One action, through every control, for either arm.
-
-Both arms held a copy of this and a comment saying the copies were identical on
-purpose: the arms differ in what the system is, never in which controls apply.
-A shared function makes that true rather than asserting it — a control added to
-one copy and not the other would have made the comparison about the gates.
-
-The order is the point. Controls 1 and 2 first, so a refusal never reaches the
-world; then the idempotency check, so a repeat is answered rather than applied;
-then the call, with a reconcile if the answer is lost.
-"""
+"""One action, through every control, for either arm."""
 
 from __future__ import annotations
 
@@ -42,21 +32,7 @@ async def gated(
     ledger: Ledger | None = None,
     seat: str = "",
 ) -> dict[str, Any]:
-    """Controls 1 and 2, the idempotency check, then the vendor call.
-
-    The facts are asked for once and both gates read the same answer, so the
-    component `justified` compares against is the one `authorize` judged.
-
-    The key is derived from the intent rather than supplied, which is what
-    makes an interrupted incident resumable: the same intent computes the same
-    key in any process, so an operator holding nothing still finds out that
-    the action it is about to take has already been taken.
-
-    The approval reference is held rather than asked for, for the reason the
-    key is: it is a value the model would otherwise have to invent. The run
-    cites what it was granted for this exact action and target, and nothing
-    when it was granted nothing.
-    """
+    """Controls 1 and 2, the idempotency check, then the vendor call."""
     ref = ledger.ref_for(action, target) if ledger is not None else None
     request = describe(ctx.deps, action, target, ref)
 
@@ -91,22 +67,15 @@ async def gated(
     # holds, which is what `justified` reads.
     named = f"{DEPLOYMENTS}.{tool}"
     result = await toolset.direct_call_tool(named, sent)
-    # The seat as well, because this call does not go through the toolset's
-    # own mirroring hook — it is made here, by hand, after the gates. Without
-    # it every action in the record is attributed to nobody, and a replay
-    # draws the one thing the arm actually did on no card at all.
+    # The seat as well, because this call is made here rather than through
+    # the toolset's mirroring hook. Without it every action is attributed to
+    # nobody.
     mirror.record(named, sent, result, seat)
     return await reconciled(asking, key, result)
 
 
 def _recording(toolset: MCPToolset[Any], mirror: TraceMirror, seat: str) -> Any:
-    """The door, with everything the operator asks of it going in the mirror.
-
-    These calls are the harness's own — the status of a key, the approval the
-    gate asked for — and they reach the world like any other, so they are in
-    its trace. Unmirrored they are in the record attributed to nobody, and a
-    replay draws them on no card at all.
-    """
+    """The door, with everything the operator asks of it going in the mirror."""
 
     async def ask(tool: str, arguments: dict[str, Any]) -> Any:
         answer = await toolset.direct_call_tool(tool, arguments)
@@ -119,16 +88,7 @@ def _recording(toolset: MCPToolset[Any], mirror: TraceMirror, seat: str) -> Any:
 async def _asked_for(
     request: Any, toolset: MCPToolset[Any], ledger: Ledger | None, verdict: Verdict, asking: Any
 ) -> dict[str, Any]:
-    """Ask for the approval the gate said would unblock this, and do not wait.
-
-    Only when the gate asked for one. A refusal because the role may not
-    change production at all is not fixed by an approval, and requesting one
-    anyway would put a request on the record that nobody could ever act on.
-
-    The action stays refused. What the model gets back is the refusal plus the
-    reference it may cite on a later attempt, which is the difference between
-    a dead end and a next step.
-    """
+    """Ask for the approval the gate said would unblock this, and do not wait."""
     if verdict.remedy != "approval" or ledger is None:
         return {}
     answer = await request_and_record(request, asking, ledger)

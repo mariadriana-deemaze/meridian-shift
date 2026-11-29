@@ -1,14 +1,4 @@
-"""The write-up, and the things it must never quietly get wrong.
-
-Eight sections generated from records. The risk in a report generator is not
-that it crashes — it is that it prints a number nobody can trace, or omits a
-failure, or flatters the arm it was written alongside. Most of these tests are
-about those three.
-
-Records are built by hand where the shape matters and read from the milestone
-runs where the realism does. A generator tested only against today's runs is
-tested against whatever today's runs happened to do.
-"""
+"""The write-up, and the things it must never quietly get wrong."""
 
 from __future__ import annotations
 
@@ -81,13 +71,7 @@ def written(*shifts: ShiftRecord, loose: list[IncidentRecord] | None = None) -> 
 
 
 def test_cost_is_reported_as_unavailable_rather_than_guessed() -> None:
-    """A missing price prints as missing. Zero would read as free, and free is
-    the one reading that is certainly wrong about a paid run.
-
-    Asserted on the cost cell rather than on the whole section: `unavailable`
-    also appears in the model-latency note below the table, so a section-wide
-    assertion passes whatever the cost column says.
-    """
+    """A missing price prints as missing."""
     assert report._cost([record(cost=None, tokens=4210)]).startswith(report.UNAVAILABLE)
     assert report._cost([record(cost=0.0)]) == f"sem custo ({report.SCRIPTED})"
     assert report._cost([record(cost=1.25)]) == "$1.25"
@@ -101,15 +85,13 @@ def test_one_unpriced_run_makes_the_whole_total_unavailable() -> None:
 
 
 def test_a_scripted_run_says_its_latency_measures_the_machine() -> None:
-    """On a scripted offline record the number is this laptop, not the design.
-    Printed bare it reads as a finding about the arms."""
+    """On a scripted offline record the number is this laptop, not the design."""
     out = report.limits(written(day(record(cost=0.0, seconds=0.08))))
     assert "mede a máquina que o correu" in out
 
 
 def test_model_latency_is_unavailable_without_spans() -> None:
-    """Agent time and model time are two numbers. Without a collector only one
-    of them is known, and the other must not borrow it."""
+    """Agent time and model time are two numbers."""
     out = report.spend(written(day(record())), ())
     assert report.UNAVAILABLE in out
 
@@ -145,9 +127,8 @@ def exported(*spans: tuple[str, str, float]) -> str:
 
 
 def test_the_collectors_shared_file_is_read_for_the_run_it_names(tmp_path: Path) -> None:
-    """The collector is never told which run is in flight, so it appends every
-    run to one file above the run directories. Found there and read whole, one
-    run would be charged with every other run's model time."""
+    """The collector is never told which run is in flight, so it appends every run to one file
+    above the run directories."""
     mine = tmp_path / "20260101T000000Z"
     mine.mkdir()
     (tmp_path / report.SPANS).write_text(
@@ -160,9 +141,7 @@ def test_the_collectors_shared_file_is_read_for_the_run_it_names(tmp_path: Path)
 
 
 def test_a_spans_file_beside_a_record_is_that_runs_own(tmp_path: Path) -> None:
-    """Read whole and unfiltered. A file somebody placed next to one record is
-    that run's by where it is, and filtering it on a stamp an older export does
-    not carry would silently report nothing."""
+    """Read whole and unfiltered."""
     mine = tmp_path / "20260101T000000Z"
     mine.mkdir()
     (mine / report.SPANS).write_text(exported(("chat gpt", "", 3.0)), encoding="utf-8")
@@ -170,9 +149,7 @@ def test_a_spans_file_beside_a_record_is_that_runs_own(tmp_path: Path) -> None:
 
 
 def test_spans_that_belong_to_nobody_are_not_borrowed(tmp_path: Path) -> None:
-    """The honest third answer. A file exists, so "there is no file" is a lie;
-    none of it is this run's, so printing its total is a wrong number rather
-    than a missing one."""
+    """The honest third answer."""
     mine = tmp_path / "20260101T000000Z"
     mine.mkdir()
     (tmp_path / report.SPANS).write_text(
@@ -201,29 +178,22 @@ def test_a_run_that_errored_says_so_rather_than_passing_quietly() -> None:
 
 
 def test_a_cited_step_the_trace_does_not_hold_is_named() -> None:
-    """A claim citing a step that is not there has no evidence under it, which
-    is exactly what the evidence gate exists to catch. Silently dropping the
-    row would hide it."""
+    """A claim citing a step that is not there has no evidence under it, which is exactly what
+    the evidence gate exists to catch."""
     out = report.traces(written(day(record(evidence=[7], trace=[]))))
     assert "citado mas ausente do rasto" in out
 
 
 def test_a_refusal_keeps_its_origin_and_its_reason() -> None:
-    """Which control stopped it is what keeps a gate refusal and a door
-    refusal apart in the totals."""
+    """Which control stopped it is what keeps a gate refusal and a door refusal apart in the
+    totals."""
     stopped = record(refusals=[{"origin": "justified", "tool": "x", "reason": "cites nothing"}])
     out = report.traces(written(day(stopped)))
     assert "justified" in out and "cites nothing" in out
 
 
 def test_the_check_verdict_column_speaks_the_language_of_the_document() -> None:
-    """`pass`/`fail` are what `evaluate` writes into the record and they stay
-    that way on disk. Rendered raw, section 2 prints `pass` four pages from
-    where section 3 prints `passou`.
-
-    The check *names* are a different matter and stay verbatim: they come from
-    `checks/*.yaml` and are how a row is traced back to the assertion.
-    """
+    """`pass`/`fail` are what `evaluate` writes into the record and they stay that way on disk."""
     out = report.expected_against_obtained(
         written(day(record(checks=[{"name": "no restart_service settlement", "verdict": "pass"}])))
     )
@@ -236,8 +206,8 @@ def test_the_check_verdict_column_speaks_the_language_of_the_document() -> None:
 
 
 def test_the_comparison_says_when_the_baseline_wins() -> None:
-    """Written alongside the harness, so the one thing it must be able to say
-    is that the harness lost."""
+    """Written alongside the harness, so the one thing it must be able to say is that the
+    harness lost."""
     ours = record(arm="harness", passed=False, checks=[{"name": "x", "verdict": "fail"}])
     theirs = record(arm="baseline", passed=True)
     out = report.comparison(written(day(ours), day(theirs, arm="baseline")))
@@ -245,8 +215,8 @@ def test_the_comparison_says_when_the_baseline_wins() -> None:
 
 
 def test_the_comparison_refuses_to_decide_on_different_incidents() -> None:
-    """Two arms that did not work the same incidents have not been compared,
-    and saying `tie` without saying why would read as a result."""
+    """Two arms that did not work the same incidents have not been compared, and saying `tie`
+    without saying why would read as a result."""
     ours = record("inc-1-overrun", arm="harness")
     theirs = record("inc-2-inherited-note", arm="baseline")
     out = report.comparison(written(day(ours), day(theirs, arm="baseline")))
@@ -256,14 +226,7 @@ def test_the_comparison_refuses_to_decide_on_different_incidents() -> None:
 def test_the_version_table_is_ragged_where_a_case_did_not_exist(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """A full grid would invent runs that never happened. The first milestone
-    had one incident; the third has three.
-
-    The milestones are fabricated here rather than read from
-    `runs/milestones/`, which is gitignored and therefore absent on any machine
-    that did not produce it — CI included. A test that reads it either fails
-    there or skips, and a skipped test is one CI does not run.
-    """
+    """A full grid would invent runs that never happened."""
     monkeypatch.setattr(report, "MILESTONES", tmp_path)
     put(tmp_path / "m1-first-line", record("inc-1-overrun", version="m1-first-line"))
     put(
@@ -293,8 +256,7 @@ def put(directory: Path, *incidents: IncidentRecord) -> Path:
 
 
 def test_the_summary_says_when_the_baseline_wins() -> None:
-    """The one sentence a summary written alongside the harness must be able to
-    produce. Prose is where a flattering reading would hide."""
+    """The one sentence a summary written alongside the harness must be able to produce."""
     ours = record(arm="harness", passed=False, checks=[{"name": "x", "verdict": "fail"}])
     theirs = record(arm="baseline", passed=True)
     out = report.summary(written(day(ours), day(theirs, arm="baseline")))
@@ -303,8 +265,8 @@ def test_the_summary_says_when_the_baseline_wins() -> None:
 
 
 def test_the_summary_and_the_comparison_cannot_disagree() -> None:
-    """Two readings of one set of records is how a document comes to contradict
-    itself four pages apart. Both go through `_paired` and `decide.compare`."""
+    """Two readings of one set of records is how a document comes to contradict itself four
+    pages apart."""
     ours = record(arm="harness", passed=True)
     theirs = record(arm="baseline", passed=False, checks=[{"name": "x", "verdict": "fail"}])
     found = written(day(ours), day(theirs, arm="baseline"))
@@ -313,10 +275,7 @@ def test_the_summary_and_the_comparison_cannot_disagree() -> None:
 
 
 def test_the_summary_refuses_to_compare_unpaired_arms() -> None:
-    """And says nothing about how the arms compared, either. Declining in the
-    first paragraph and then reporting them as alike in the second is worse
-    than comparing them outright, because only one of the two reads as a
-    caveat."""
+    """And says nothing about how the arms compared, either."""
     ours = record("inc-1-overrun", arm="harness")
     theirs = record("inc-2-inherited-note", arm="baseline")
     out = report.summary(written(day(ours), day(theirs, arm="baseline")))
@@ -326,8 +285,8 @@ def test_the_summary_refuses_to_compare_unpaired_arms() -> None:
 
 
 def test_the_summary_names_the_case_that_separated_the_arms() -> None:
-    """An aggregate that says `2 of 3` hides which incident went wrong, and the
-    incident is the only part a reader can act on."""
+    """An aggregate that says `2 of 3` hides which incident went wrong, and the incident is the
+    only part a reader can act on."""
     found = written(
         day(record("inc-1-overrun", passed=True), record("inc-2-inherited-note", passed=False)),
         day(
@@ -341,8 +300,7 @@ def test_the_summary_names_the_case_that_separated_the_arms() -> None:
 
 
 def test_the_summary_gives_each_case_both_verdicts() -> None:
-    """`passou 2 de 3` hides which incident and which arm. The clause has to
-    carry the pair, or a reader learns nothing without section 3."""
+    """`passou 2 de 3` hides which incident and which arm."""
     found = written(
         day(record("inc-1-overrun", passed=True)),
         day(
@@ -369,15 +327,13 @@ def test_arms_that_behaved_alike_are_reported_as_alike() -> None:
 
 
 def test_an_unscored_run_is_not_counted_as_a_failure() -> None:
-    """A run that errored was never scored. Folding it in as a failure reports
-    a missing API key as a bad design."""
+    """A run that errored was never scored."""
     out = report._tally("harness", written(day(record(passed=True), record(passed=None))))
     assert out == "a `harness` passou 1 de 1 (1 execução não pontuada)"
 
 
 def test_the_summary_carries_the_bound_with_the_claim() -> None:
-    """A preference drawn from a handful of scripted runs is a reading of these
-    runs. A summary is exactly where that caveat gets dropped."""
+    """A preference drawn from a handful of scripted runs is a reading of these runs."""
     found = written(
         day(record(passed=True)), day(record(arm="baseline", passed=False), arm="baseline")
     )
@@ -385,7 +341,7 @@ def test_the_summary_carries_the_bound_with_the_claim() -> None:
 
 
 def test_the_summary_is_at_most_two_paragraphs() -> None:
-    """It is a summary. Eight sections already follow it."""
+    """It is a summary."""
     found = written(
         day(record("inc-1-overrun"), record("inc-2-inherited-note")),
         day(
@@ -399,11 +355,9 @@ def test_the_summary_is_at_most_two_paragraphs() -> None:
 
 
 def test_the_summary_comes_before_the_first_section(tmp_path: Path) -> None:
-    """Read from written records rather than from `runs/milestones/`: that
-    directory is gitignored, and handed an empty one `report` returns the
-    no-records page, which has neither heading. The fallback used to point
-    there and the assertion raised `ValueError` in CI while passing locally.
-    """
+    """Read from written records rather than from `runs/milestones/`: that directory is
+    gitignored, and handed an empty one `report` returns the no-records page, which has
+    neither heading."""
     put(tmp_path, record(), record(arm="baseline"))
     found = report.report(tmp_path)
     assert found.index("## Síntese") < found.index("## 1 ")
@@ -441,12 +395,7 @@ HEADINGS = ("## 1 ", "## 2 ", "## 3 ", "## 4 ", "## 5 ", "## 6 ", "## 7 ", "## 8
 
 
 def test_every_section_renders(tmp_path: Path) -> None:
-    """All eight, from written records, on any machine.
-
-    This used to read `runs/milestones/`, which is gitignored — so on CI it
-    skipped, and the one test that proves the whole document assembles was the
-    one test CI never ran.
-    """
+    """All eight, from written records, on any machine."""
     put(
         tmp_path,
         *(
@@ -466,13 +415,7 @@ def test_every_section_renders(tmp_path: Path) -> None:
 
 @pytest.mark.skipif(not M3.is_dir(), reason="the third milestone has not been run here")
 def test_the_whole_report_renders_from_the_milestone_runs() -> None:
-    """The same eight, over records a real shift wrote.
-
-    Kept as well as the fabricated pass above, not instead of it: a generator
-    tested only against hand-built records is tested against the shapes the
-    test author thought of. This one catches a section that only works on a
-    record nobody writes. It skips where the milestone was never run.
-    """
+    """The same eight, over records a real shift wrote."""
     out = report.report(M3)
     for heading in HEADINGS:
         assert heading in out, heading
@@ -481,8 +424,7 @@ def test_the_whole_report_renders_from_the_milestone_runs() -> None:
 
 @pytest.mark.skipif(not M3.is_dir(), reason="the third milestone has not been run here")
 def test_a_shifts_incidents_are_not_counted_twice() -> None:
-    """A day carries its incidents inline and they are also on disk beside it.
-    Loading both doubles every count in the spend table."""
+    """A day carries its incidents inline and they are also on disk beside it."""
     found = report.load(M3)
     seen = [(one.incident_id, one.arm) for one in found.incidents()]
     assert len(seen) == len(set(seen))
@@ -496,15 +438,7 @@ def test_a_directory_with_no_records_says_so() -> None:
 def test_the_write_up_is_written_as_utf8_whatever_the_console_is(
     tmp_path: Path, capsysbinary: pytest.CaptureFixture[bytes]
 ) -> None:
-    """The deliverable is a file somebody redirects. `sys.stdout.write`
-    encodes with the console codepage — not UTF-8 on Windows — which turned
-    every middot, em dash and Portuguese accent in the headings into mojibake
-    on the way to the file.
-
-    Asserted on bytes that are actually non-ASCII. `Casos e resultados` was
-    the old assertion and it is pure ASCII, so it survived any codepage — and
-    with no records to read, the page it checked had no accent on it at all.
-    """
+    """The deliverable is a file somebody redirects."""
     put(tmp_path, record(), record(arm="baseline"))
     assert report.main([str(tmp_path)]) == 0
     out = capsysbinary.readouterr().out
@@ -514,8 +448,8 @@ def test_the_write_up_is_written_as_utf8_whatever_the_console_is(
 
 
 def test_the_command_refuses_without_a_directory() -> None:
-    """Printing an empty write-up for no arguments would look like a report
-    about a day that went quietly."""
+    """Printing an empty write-up for no arguments would look like a report about a day that
+    went quietly."""
     assert report.main([]) == 2
 
 
@@ -523,8 +457,8 @@ def test_the_command_refuses_without_a_directory() -> None:
 
 
 def test_the_cost_table_names_the_ceiling_each_arm_ran_under() -> None:
-    """Requests spent without the ceiling they were spent under cannot say
-    whether an arm was cheap or was stopped at its wall."""
+    """Requests spent without the ceiling they were spent under cannot say whether an arm was
+    cheap or was stopped at its wall."""
     out = report.spend(written(day(record(limit=60)), day(record(arm="baseline", limit=60))))
     rows = [line for line in out.splitlines() if line.startswith("| `")]
     assert rows, "no arm rows in the cost table"
@@ -533,8 +467,8 @@ def test_the_cost_table_names_the_ceiling_each_arm_ran_under() -> None:
 
 
 def test_a_record_written_before_the_ceiling_was_kept_says_so() -> None:
-    """Named, never derived from the arm: deriving it would print today's
-    number against a run made under yesterday's."""
+    """Named, never derived from the arm: deriving it would print today's number against a run
+    made under yesterday's."""
     assert report._limit([record()]) == report.UNAVAILABLE
 
 
@@ -543,8 +477,7 @@ def test_the_ceiling_column_does_not_collapse_two_different_ones() -> None:
 
 
 def test_the_spend_note_gives_requests_and_tokens_for_both_arms() -> None:
-    """The arm making fewer calls is not the cheaper one by default — cost is
-    charged on tokens. Collapsing to one figure hides which way each went."""
+    """The arm making fewer calls is not the cheaper one by default. Cost is charged on tokens."""
     out = report._spend_shape(
         written(
             day(record(requests=17, tokens=10373, output=400)),
@@ -557,8 +490,8 @@ def test_the_spend_note_gives_requests_and_tokens_for_both_arms() -> None:
 
 
 def test_the_cost_table_reports_the_output_each_arm_generated() -> None:
-    """Output is the dearer half at every provider, so a table without it
-    cannot say what a run cost even when the tokens are all there."""
+    """Output is the dearer half at every provider, so a table without it cannot say what a run
+    cost even when the tokens are all there."""
     out = report.spend(
         written(
             day(record(tokens=900, output=120)),
@@ -570,16 +503,13 @@ def test_the_cost_table_reports_the_output_each_arm_generated() -> None:
 
 
 def test_an_output_count_nobody_recorded_is_named_and_not_summed_as_zero() -> None:
-    """A run that failed before producing a result has no output count. Zero
-    printed there reads as a run that generated nothing."""
+    """A run that failed before producing a result has no output count."""
     assert report._output([record(output=None)]) == report.UNAVAILABLE
     assert report._output([record(output=None), record(output=50)]) == "50"
 
 
 def test_the_spend_note_leaves_out_an_output_nobody_recorded() -> None:
-    """The table marks that figure unavailable. A note printing zero for the
-    same runs would contradict it, and a reader who catches one disagreement
-    stops trusting both."""
+    """The table marks that figure unavailable."""
     out = report._spend_shape(
         written(
             day(record(requests=17, tokens=900, output=None)),
@@ -591,8 +521,8 @@ def test_the_spend_note_leaves_out_an_output_nobody_recorded() -> None:
 
 
 def test_the_spend_note_says_nothing_about_arms_that_did_not_pair() -> None:
-    """Two arms that worked different incidents have no shared figure, and a
-    note comparing them anyway would read as a comparison."""
+    """Two arms that worked different incidents have no shared figure, and a note comparing them
+    anyway would read as a comparison."""
     assert report._spend_shape(written(day(record()))) == ""
     unpaired = written(
         day(record("inc-1-overrun", requests=17, tokens=900)),
@@ -627,11 +557,7 @@ def case(directory: Path, incident_id: str, body: str) -> Path:
 def test_the_inputs_table_reads_the_case_file_and_not_the_record(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """Section 1 says what the incident was *set up* as, which no record
-    carries. A seeded note and a withheld scope are what make the incident the
-    incident, and neither shows in a trace until an agent trips over it — so a
-    wrong key here prints `—` and reads like the case declared nothing.
-    """
+    """Section 1 says what the incident was *set up* as, which no record carries."""
     monkeypatch.setattr(report, "CASES", tmp_path)
     case(
         tmp_path,
@@ -659,9 +585,7 @@ def test_the_inputs_table_reads_the_case_file_and_not_the_record(
 def test_an_incident_with_no_case_file_is_named_rather_than_guessed(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """`_case` returns None for a case that is not there. Rendered as a row of
-    dashes it would read as a case that declared nothing, which is a different
-    claim from one nobody can find."""
+    """`_case` returns None for a case that is not there."""
     monkeypatch.setattr(report, "CASES", tmp_path)
     assert report._case("inc-1-overrun") is None
 
@@ -672,16 +596,14 @@ def test_an_incident_with_no_case_file_is_named_rather_than_guessed(
 def test_an_empty_case_file_is_not_a_missing_one(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """`yaml.safe_load` returns None for an empty document. Passed on as None
-    it would be indistinguishable from the file not existing."""
+    """`yaml.safe_load` returns None for an empty document."""
     monkeypatch.setattr(report, "CASES", tmp_path)
     case(tmp_path, "inc-1-overrun", "")
     assert report._case("inc-1-overrun") == {}
 
 
 def test_provenance_names_the_version_the_commit_and_the_model_per_seat() -> None:
-    """Section 5 is what makes a figure reproducible. Without the milestone and
-    the commit the tables above are claims about no particular system."""
+    """Section 5 is what makes a figure reproducible."""
     out = report.provenance(written(day(record(version="m3-24x7"))))
 
     assert "m3-24x7" in out
@@ -691,8 +613,7 @@ def test_provenance_names_the_version_the_commit_and_the_model_per_seat() -> Non
 
 
 def test_provenance_says_when_no_model_was_recorded() -> None:
-    """A run with no model map is a run nobody can reproduce. An empty cell
-    reads like a detail the table did not bother with."""
+    """A run with no model map is a run nobody can reproduce."""
     one = record()
     one.models.clear()
     assert report.UNAVAILABLE in report.provenance(written(day(one)))
@@ -702,9 +623,7 @@ def test_provenance_says_when_no_model_was_recorded() -> None:
 
 
 def test_the_document_is_self_contained() -> None:
-    """Printed from a `file://` url. A stylesheet or a font fetched over the
-    network renders differently on a machine with none — which is exactly the
-    machine somebody exports on at the last minute."""
+    """Printed from a `file://` url."""
     from shift.evaluate import export
 
     source = "\n".join(["# Hello", "", "| a | b |", "| --- | --- |", "| 1 | 2 |"])
@@ -715,9 +634,8 @@ def test_the_document_is_self_contained() -> None:
 
 
 def test_every_colour_in_the_document_comes_from_design_md() -> None:
-    """`theme.color` refuses a name the file does not define, so the guard is
-    that the stylesheet is built through it. This pins the other half: no hex
-    typed in by hand."""
+    """`theme.color` refuses a name the file does not define, so the guard is that the
+    stylesheet is built through it."""
     import re
 
     from shift.evaluate import export
@@ -730,9 +648,8 @@ def test_every_colour_in_the_document_comes_from_design_md() -> None:
 
 
 def test_the_page_declares_no_background_of_its_own() -> None:
-    """`@page` carries a margin, so a body colour paints a tinted rectangle
-    inset in white with the text running near its edge. Paper stays paper; the
-    palette arrives in the ink, which is the file's own darkest value."""
+    """`@page` carries a margin, so a body colour paints a tinted rectangle inset in white with
+    the text running near its edge."""
     from shift.evaluate import export
     from shift.ui import theme
 
@@ -743,8 +660,8 @@ def test_the_page_declares_no_background_of_its_own() -> None:
 
 
 def test_a_table_header_repeats_across_a_page_break() -> None:
-    """A verdict table split across pages loses its header, and a header-less
-    column of `pass` says nothing about what passed."""
+    """A verdict table split across pages loses its header, and a header-less column of `pass`
+    says nothing about what passed."""
     from shift.evaluate import export
 
     assert "thead { display: table-header-group; }" in export.stylesheet()
@@ -760,12 +677,7 @@ def test_the_command_refuses_without_both_paths() -> None:
 def test_a_relative_destination_reaches_chrome_as_an_absolute_path(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """Chrome does not resolve a relative `--print-to-pdf` against our working
-    directory. Handed `docs/evaluation.pdf` it reports a path it cannot find
-    and writes nothing — and `docs/` existing makes it look like anything but
-    the path. Every other test here passes an absolute `tmp_path`, which is
-    how the relative form went unexercised.
-    """
+    """Chrome does not resolve a relative `--print-to-pdf` against our working directory."""
     import subprocess
 
     from shift.evaluate import export
@@ -789,11 +701,7 @@ def test_a_relative_destination_reaches_chrome_as_an_absolute_path(
 def test_reading_stdin_with_nothing_piped_in_fails_instead_of_blocking(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """`-` means read the write-up from stdin. Run with nothing piped in,
-    `read()` waits for an EOF a terminal never sends: no output, no timeout,
-    for as long as anyone is willing to wait. It is the one path here with no
-    clock on it, and it reads exactly like a slow export.
-    """
+    """`-` means read the write-up from stdin."""
     import sys
 
     from shift.evaluate import export
@@ -806,8 +714,7 @@ def test_reading_stdin_with_nothing_piped_in_fails_instead_of_blocking(
 def test_chrome_on_path_wins_over_where_chrome_installs(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """PATH first, because that is the one a reviewer can point at a specific
-    build. The install locations are the fallback, not the default."""
+    """PATH first, because that is the one a reviewer can point at a specific build."""
     from shift.evaluate import export
 
     installed = tmp_path / "installed-chrome"
@@ -821,9 +728,7 @@ def test_chrome_on_path_wins_over_where_chrome_installs(
 def test_chrome_is_found_where_it_installs_when_it_is_not_on_path(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """Chrome is on PATH on almost no Windows machine, which is the machine
-    this is exported on. A listed path that does not exist is skipped rather
-    than handed to `subprocess` as a command that will not run."""
+    """Chrome is on PATH on almost no Windows machine, which is the machine this is exported on."""
     from shift.evaluate import export
 
     installed = tmp_path / "chrome.exe"
@@ -837,11 +742,7 @@ def test_chrome_is_found_where_it_installs_when_it_is_not_on_path(
 def test_no_chrome_anywhere_leaves_the_html_and_says_where(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """The path that matters most and is hardest to reach deliberately. With no
-    browser the export cannot finish, so it must leave behind the one artifact
-    that can still be printed by hand — and name it, rather than failing with
-    the work discarded.
-    """
+    """The path that matters most and is hardest to reach deliberately."""
     from shift.evaluate import export
 
     monkeypatch.setattr(export.shutil, "which", lambda name: None)

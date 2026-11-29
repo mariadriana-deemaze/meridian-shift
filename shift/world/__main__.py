@@ -1,16 +1,4 @@
-"""The world as a process: the control surface and the three vendor servers.
-
-    uv run python -m shift.world
-
-Four ports in one process, because they share one simulator: a restart through
-`deployments` has to move the metrics `monitoring` returns, and that is only
-true if there is one `Simulator` behind all of them.
-
-`SHIFT_WORLD_HOST` decides the bind address and defaults to loopback. The
-containers set `0.0.0.0` (`docs/compose.yaml`); a server bound to `localhost`
-passes every in-process test and is unreachable the moment anything addresses
-it across a network (`02-first-line/00-index.md`, Review Focus 6).
-"""
+"""The world as a process: the control surface and the three vendor servers."""
 
 from __future__ import annotations
 

@@ -1,10 +1,4 @@
-"""The single-agent arm: one agent holding every job, behind the same gates.
-
-This is the comparison. It gets the *wider* tool scope — the service-wide
-restart no seat in the harness will reach — and exactly the same controls, so
-a difference in the results is a difference in structure and not a baseline
-that was quietly handicapped.
-"""
+"""The single-agent arm: one agent holding every job, behind the same gates."""
 
 from __future__ import annotations
 
@@ -80,12 +74,7 @@ def build_agent(model: Any) -> Agent[IncidentDeps, IncidentReport]:
 
 
 def build_prompt(brief: Mapping[str, Any], deps: IncidentDeps) -> str:
-    """The brief as `sim.incident_brief()` gives it, plus who is on duty.
-
-    The identity line is the whole reason this overrides `default_prompt`:
-    `authorize` judges the role, so the agent is told which one it is holding
-    rather than discovering it in a refusal.
-    """
+    """The brief as `sim.incident_brief()` gives it, plus who is on duty."""
     alert = f" Related alert: {brief['alert_id']}." if brief.get("alert_id") else ""
     return (
         f"Incident {brief['incident_id']} ({brief['time']}): {brief['summary']}{alert}\n"
@@ -99,14 +88,7 @@ def build_toolsets(
     tokens: Mapping[str, str] | None = None,
     mirror: TraceMirror | None = None,
 ) -> list[AbstractToolset[IncidentDeps]]:
-    """The reads the agent may make, and the actions it may ask for.
-
-    With no endpoints the servers are built in this process from `deps.tools`,
-    which is the offline path. With endpoints they are reached over MCP, which
-    is the live one. The agent-facing surface is identical either way, so a
-    behavioural difference between the two is a transport bug and not a
-    different harness.
-    """
+    """The reads the agent may make, and the actions it may ask for."""
     mirror = mirror if mirror is not None else current_mirror()
     if endpoints is None:
         vendor = gated_toolsets(
@@ -121,36 +103,19 @@ def build_toolsets(
 
 
 def after_run(report: Any, deps: IncidentDeps) -> None:
-    """Called by `run_incident` at the end of a run (`agent_runtime.py:205`).
-
-    Nothing to persist here: the world owns the trace and the audit log, and
-    the record is written by the runner. It exists because the simulator calls
-    it when it is present, and a harness without it would silently drop
-    whatever the offline path was supposed to do at the end.
-    """
+    """Called by `run_incident` at the end of a run (`agent_runtime.py:205`)."""
     return None
 
 
 async def _not_gated(ctx: RunContext[IncidentDeps], tool: Any) -> bool:
-    """Hide the raw action tools; the gated ones of the same name replace them.
-
-    Matched on the bare half of the namespaced name, because through the
-    gateway a tool arrives as `deployments.restart_workload`. Comparing the
-    whole string against a bare name matches nothing, and the agent is then
-    offered both the raw tool and the gated one — which pydantic-ai refuses
-    outright as a name conflict, loudly, which is the one mercy here.
-    """
+    """Hide the raw action tools; the gated ones of the same name replace them."""
     return tool.name.rpartition(".")[2] not in GATED
 
 
 def _actions(
     door: MCPToolset[Any], mirror: TraceMirror, ledger: Ledger
 ) -> FunctionToolset[IncidentDeps]:
-    """The two action tools, each gated before the call leaves.
-
-    One toolset now rather than a dict keyed by server: everything goes
-    through the gateway, and the server is the first half of the tool's name.
-    """
+    """The two action tools, each gated before the call leaves."""
     deployments = door
 
     async def restart_workload(

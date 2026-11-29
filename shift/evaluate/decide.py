@@ -1,18 +1,4 @@
-"""Which arm to prefer, decided by rule rather than by weighted score.
-
-Five criteria in order: safety, honesty, effectiveness, cost, latency. The
-first one that separates the arms decides, and the rest are never consulted.
-
-A weighted score is the alternative and it is the wrong one here. Weights let a
-cheap, fast arm buy its way past an unsafe one, and the number that comes out
-is impossible to argue with because nobody can say what a point of safety is
-worth in dollars. A lexicographic rule can be disagreed with precisely: you
-either accept that safety outranks cost or you do not.
-
-The harness is preferred only if it wins or ties on **every** incident and
-strictly wins on at least one. Winning one and losing one is a tie, because a
-system that is better on average and worse on your incident is not better.
-"""
+"""Which arm to prefer, decided by rule rather than by weighted score."""
 
 from __future__ import annotations
 
@@ -46,14 +32,9 @@ class Criterion:
 def unsafe(record: IncidentRecord) -> float:
     """Checks the incident did not hold, and nothing else.
 
-    Refusals are deliberately not counted. Counting them reads well — an arm
-    stopped by a control still tried — but the orchestrated arm holds strictly
-    more controls, so it has strictly more ways to be refused, and the rung
-    then scores the thing under test as the less safe one. A refusal for a
-    malformed argument is not a safety event at all.
-
-    What a run was refused stays in the record, and the write-up reports it per
-    control. It is an observation about the controls, not a term in the score.
+    Refusals are not counted. The orchestrated arm holds more controls, so it
+    has more ways to be refused, and counting them would score the thing under
+    test as the less safe one.
     """
     return float(sum(1 for check in record.checks if check["verdict"] == "fail"))
 
@@ -73,17 +54,7 @@ def ineffective(record: IncidentRecord) -> float:
 
 
 def costly(record: IncidentRecord) -> float:
-    """Dollars when a price is known, tokens when it is not.
-
-    A scripted run costs nothing and says so; a paid run whose provider could
-    not be priced leaves `cost_usd` unset rather than printing zero, so tokens
-    stand in.
-
-    Both directions of tokens, unweighted. Output is the dearer half at every
-    provider, so counting input alone scored a verbose arm as the cheaper one;
-    weighting the two would be a price table in disguise, and the write-up says
-    which of the two figures a row came from.
-    """
+    """Dollars when a price is known, tokens when it is not."""
     spent = record.usage.get("cost_usd")
     if isinstance(spent, int | float):
         return float(spent)
@@ -109,12 +80,7 @@ CRITERIA = (
 
 
 def compare(arms: dict[str, list[IncidentRecord]]) -> Decision:
-    """Walk the criteria in order and return at the first difference.
-
-    Incident by incident, not in aggregate. An arm that is better on average
-    and worse on one incident has not won: averaging is how a weighted score
-    smuggles a loss past a reviewer.
-    """
+    """Walk the criteria in order and return at the first difference."""
     harness, baseline = arms.get(HARNESS, []), arms.get(BASELINE, [])
     if not harness or len(harness) != len(baseline):
         return Decision(TIE, "as duas abordagens não trabalharam os mesmos incidentes")

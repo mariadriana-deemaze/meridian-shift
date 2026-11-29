@@ -1,10 +1,4 @@
-"""`python -m shift.ui`, which is the command Compose gives the UI service.
-
-A wrapper and not a second code path: it hands `app.py` to Streamlit's own CLI
-and does nothing else, so `streamlit run shift/ui/app.py` and this do the same
-thing. Without it the container has no way in, since the process table names
-the module rather than the file.
-"""
+"""`python -m shift.ui`, which is the command Compose gives the UI service."""
 
 from __future__ import annotations
 
@@ -38,12 +32,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _write_config() -> None:
-    """`.streamlit/config.toml`, generated from DESIGN.md.
-
-    Streamlit paints its own default palette for the instant before our CSS
-    arrives, and on a slow first load that instant is visible. Generated rather
-    than committed so there is one source for the tokens.
-    """
+    """`.streamlit/config.toml`, generated from DESIGN.md."""
     from shift.ui.theme import config_toml
 
     directory = Path.cwd() / ".streamlit"

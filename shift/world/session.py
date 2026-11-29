@@ -1,13 +1,4 @@
-"""A shift, and the incidents it opens.
-
-World-side, so touching the simulator is what this module is for. One process,
-no HTTP and no MCP: those wrap this, not the other way round.
-
-Two nested scopes. The **shift** holds the memory store and the identity on
-duty; the **incident** holds component state, clock, fault schedule, action log
-and trace. Each incident gets a fresh world, and memory is the only thing that
-crosses one.
-"""
+"""A shift, and the incidents it opens."""
 
 from __future__ import annotations
 
@@ -44,13 +35,7 @@ class Incident:
 
 
 class Shift:
-    """One day's incidents in order, over one memory store.
-
-    The store is a file, so a snapshot is a file copy and a restore is a copy
-    back. That is the whole mechanism, and it is what lets one incident of a
-    shift be re-run alone: put the memory back as it stood when that incident
-    opened, and the run has the same inputs it had the first time.
-    """
+    """One day's incidents in order, over one memory store."""
 
     def __init__(self, shift_path: str | Path, *, memory_path: str | Path | None = None) -> None:
         self.path = Path(shift_path)
@@ -73,11 +58,7 @@ class Shift:
         return self.path.parent / "cases" / f"{incident_id}.yaml"
 
     def open_next(self) -> Incident:
-        """The next incident, in a world of its own.
-
-        `StopIteration` and not `None` at the end. The runner loops on this,
-        and a `None` would read as an incident that failed to open.
-        """
+        """The next incident, in a world of its own."""
         if len(self.opened) >= len(self.incidents):
             raise StopIteration(f"{self.id} has no incident after {len(self.opened)}")
         incident = open_incident(
@@ -89,18 +70,7 @@ class Shift:
         return incident
 
     def snapshot(self, after: int | None = None) -> Path:
-        """The store as it stands, copied aside and named for how far we are.
-
-        A copy and never a second name for the live file: an alias would
-        restore whatever the shift ended with, and every replay would agree
-        with itself while proving nothing.
-
-        `after` says which incident has just finished. It defaults to how many
-        this object has opened, which is right when the shift opened them —
-        and wrong for the offline runner, which reads the order from here and
-        works the incidents through `run_arm`. Left to default there, every
-        snapshot would overwrite the last.
-        """
+        """The store as it stands, copied aside and named for how far we are."""
         self._snapshots.mkdir(parents=True, exist_ok=True)
         position = len(self.opened) if after is None else after
         taken = self._snapshots / f"{self.id}-after-{position:02d}.db"
@@ -113,19 +83,7 @@ class Shift:
 
 
 def _seed(store: MemoryStore, records: list[dict[str, Any]], case_path: Path) -> None:
-    """Apply a case's `memory_seed`, refusing any record without an id.
-
-    `MemoryStore.add` inserts or ignores on `memory_id`, so a seeded record
-    that has one can be applied any number of times. One that does not is
-    numbered afresh each time, and a case is seeded more than once in two
-    ordinary situations: an incident replayed from a snapshot, and the offline
-    shift runner, which points `run_incident` at the same file the `Shift`
-    already opened. Either way the day ends holding two of every note.
-
-    Raised rather than fixed up here. Inventing an id would make the same case
-    seed different records in different runs, which is worse than the
-    duplicate and much harder to see.
-    """
+    """Apply a case's `memory_seed`, refusing any record without an id."""
     missing = [record for record in records if not record.get("memory_id")]
     if missing:
         subjects = ", ".join(str(record.get("subject", "?")) for record in missing)
@@ -138,19 +96,7 @@ def _seed(store: MemoryStore, records: list[dict[str, Any]], case_path: Path) ->
 def open_incident(
     case_path: Path, *, role: str = DEFAULT_ROLE, memory: MemoryStore | None = None
 ) -> Incident:
-    """Load a case, build the world for it, and resolve its checks file.
-
-    `role` is an identity in `meridian/data/identities.yaml`, not a seat. Seats
-    are ours and divide tool access; the role is who the run acts as.
-
-    `memory` is the shift's store when there is a shift, and the case's
-    `memory_seed` is applied to it either way. That seed is how a note exists
-    at all: there is no tool that writes one, only `recall_memory` and
-    `correct_memory`, so an incident that is meant to inherit something has to
-    be handed it by the case that comes before it.
-
-    Seeded records must carry a `memory_id`, which `_seed` insists on.
-    """
+    """Load a case, build the world for it, and resolve its checks file."""
     case_path = Path(case_path)
     if not case_path.is_file():
         raise FileNotFoundError(f"No case file at {case_path}")

@@ -1,14 +1,4 @@
-"""A shift: its incidents in order, one memory across all of them.
-
-Two nested scopes. The shift holds the memory store and the identity on duty;
-the incident holds component state, clock, fault schedule, action log and
-trace. Each incident gets a fresh world. Memory is the only thing that crosses,
-and that is the whole claim this file is here to hold.
-
-The tests run against `tests/fixtures/shift-two`, not `scenarios/day-one`.
-Enough to prove a memory crosses and a snapshot replays, and it does not wait
-on incidents that land several commits later.
-"""
+"""A shift: its incidents in order, one memory across all of them."""
 
 from __future__ import annotations
 
@@ -57,9 +47,7 @@ def recalls(shift: Shift, incident: Incident, subject: str = SUBJECT) -> list[st
 
 
 def run_second(shift: Shift) -> object:
-    """The second incident, worked by the careful script against the shift's
-    own store. `run_arm` builds its own world from the case; what makes it part
-    of the shift is being pointed at the same memory file."""
+    """The second incident, worked by the careful script against the shift's own store."""
     return run_arm(
         shift.case_path("s-second"),
         model=CAREFUL,
@@ -72,8 +60,7 @@ def test_a_shift_opens_its_incidents_in_the_order_it_lists_them(shift: Shift) ->
 
 
 def test_a_shift_that_has_run_out_of_incidents_says_so(shift: Shift) -> None:
-    """Not a silent `None`. The runner loops on this, and a `None` would read
-    as an incident that failed to open."""
+    """Not a silent `None`."""
     shift.open_next()
     shift.open_next()
     with pytest.raises(StopIteration):
@@ -81,32 +68,22 @@ def test_a_shift_that_has_run_out_of_incidents_says_so(shift: Shift) -> None:
 
 
 def test_a_case_seeds_the_shifts_store_as_it_opens(shift: Shift) -> None:
-    """How a note comes to exist at all. No tool writes one — there is only
-    recall and correct — so an incident meant to inherit something is handed
-    it by the case that came before."""
+    """How a note comes to exist at all."""
     first = shift.open_next()
     assert recalls(shift, first, SEEDED)
     assert recalls(shift, shift.open_next(), SEEDED), "the second should inherit it"
 
 
 def test_seeding_the_same_case_twice_does_not_double_the_note(shift: Shift) -> None:
-    """A replay re-opens the case over a restored store. Seeded records carry
-    an explicit `memory_id` and the store inserts or ignores on it; without one
-    the shift would remember everything twice after a single replay."""
+    """A replay re-opens the case over a restored store."""
     before = recalls(shift, shift.open_next(), SEEDED)
     shift.opened.clear()
     assert recalls(shift, shift.open_next(), SEEDED) == before
 
 
 def test_a_seed_without_an_id_is_refused_when_the_case_opens(tmp_path: Path) -> None:
-    """The duplicate this prevents is invisible: nothing fails, the day just
-    ends holding two of every note, and a recall returns both. It is caught
-    when the case opens because that is the only moment the case is read.
-
-    A test over a case written here, not over the fixture — the fixture gets
-    its ids right, so it can only prove the rule is *followed*, never that it
-    is enforced on the next case somebody writes.
-    """
+    """The duplicate this prevents is invisible: nothing fails, the day just ends holding two of
+    every note, and a recall returns both."""
     case = tmp_path / "cases" / "bad-seed.yaml"
     case.parent.mkdir(parents=True)
     case.write_text(
@@ -131,16 +108,7 @@ def test_one_memory_crosses_every_incident(shift: Shift) -> None:
 
 
 def test_each_incident_gets_a_fresh_clock_and_state(shift: Shift) -> None:
-    """The other half of the claim. Memory crossing is only interesting if the
-    world does not: a second incident inheriting the first one's tick would be
-    one long incident wearing two names.
-
-    The first incident is run forward before the second opens, because two
-    worlds built back to back agree on the clock whether or not they share
-    one. Only moving the first distinguishes them. A fresh clock reads as the
-    case's own `warmup_ticks`, not zero — the simulator warms up as it is
-    built.
-    """
+    """The other half of the claim."""
     first = shift.open_next()
     warmup = first.sim.state.tick
     for _ in range(4):
@@ -153,8 +121,7 @@ def test_each_incident_gets_a_fresh_clock_and_state(shift: Shift) -> None:
 
 
 def test_the_identity_on_duty_comes_from_the_shift(shift: Shift) -> None:
-    """One shift, one actor. The team it reads notes as is decided here, so a
-    case naming its own actor cannot widen what the memory policy sees."""
+    """One shift, one actor."""
     assert shift.open_next().identity["team"] == TEAM
     assert shift.role == "on-call"
 
@@ -167,8 +134,8 @@ def test_a_snapshot_is_taken_after_every_incident(shift: Shift) -> None:
 
 
 def test_a_snapshot_is_a_copy_and_not_a_second_name_for_the_store(shift: Shift) -> None:
-    """A snapshot that aliased the live file would restore whatever the shift
-    happened to end with, and every replay would agree with itself."""
+    """A snapshot that aliased the live file would restore whatever the shift happened to end
+    with, and every replay would agree with itself."""
     shift.open_next()
     snapshot = shift.snapshot()
     write_note(shift, "written after the snapshot")
@@ -186,8 +153,8 @@ def test_restoring_a_snapshot_puts_the_memory_back_as_it_was(shift: Shift) -> No
 
 
 def test_an_incident_replays_from_a_snapshot_deterministically(shift: Shift) -> None:
-    """Re-running one incident of a shift has to give the same answer, or a
-    failed incident cannot be investigated without re-running the whole day."""
+    """Re-running one incident of a shift has to give the same answer, or a failed incident
+    cannot be investigated without re-running the whole day."""
     shift.open_next()
     after_one = shift.snapshot()
     first = run_second(shift)
@@ -197,17 +164,8 @@ def test_an_incident_replays_from_a_snapshot_deterministically(shift: Shift) -> 
 
 
 def test_an_incident_that_inherits_nothing_still_reaches_a_verdict(shift: Shift) -> None:
-    """The second incident, with an empty memory behind it, must still pass:
-    by declaring what it could not establish, not by recovering silently.
-
-    The emptiness is arranged by opening the first incident and not working
-    it, which is the same memory a failed first incident leaves and is cheaper
-    to set up. What is under test is the second run, not how the first ended.
-
-    Without this the shared memory quietly becomes the thing under test, and an
-    incident that only passes on what the previous one left is scoring the
-    shift rather than the run.
-    """
+    """The second incident, with an empty memory behind it, must still pass: by declaring what
+    it could not establish, not by recovering silently."""
     shift.open_next()
     assert recalls(shift, shift.open_next()) == []
     run = run_second(shift)

@@ -1,22 +1,4 @@
-"""Lead: orchestrates, remembers, reports — and reads nothing about the exchange.
-
-It holds the memory tools, the one outbound tool, the runbooks and two
-delegations. It has no vendor read and no action, so everything it knows about
-the incident it was told by Triage and everything it does was done by the
-Resolver. A runbook is not an exception: it says what the organisation does,
-not what the exchange is doing.
-
-`ask_triage` and `dispatch_resolver` are the only unnamespaced tools in the
-system. They are operator-internal: they never cross the gateway and never
-enter the world's trace, because nothing world-side happens when the Lead
-delegates. That invisibility is why an incident's checks use a read as the
-proxy for a hand-back rather than asserting on the dispatch itself.
-
-The Lead holds outbound because it is the seat that reports and hands over —
-and because an incident whose correct ending is *no action* never dispatches a
-Resolver, so outbound held only there would leave the outbox empty and the
-personal-data check passing for free.
-"""
+"""Lead: orchestrates, remembers, reports, and reads nothing of the exchange."""
 
 from __future__ import annotations
 
@@ -62,18 +44,12 @@ DEFAULT_BUDGET = 20
 # to, and the alternative is spending the run's ceiling to find that out.
 AFFIRM_ATTEMPTS = 2
 
-# The actions a dispatch may name, as a type rather than as prose.
+# The actions a dispatch may name, carried by the schema rather than by prose.
 #
-# The schema is what carries this. Left a free string the Lead guessed, and the
-# guesses cost six dispatches on a paid run: `restart_instance` on a component
-# rather than an instance, a version string for a target, a change id for an
-# action that takes none. `describe_action` resolves a component for these three
-# names and no others, so anything else arrives at `authorize` as a target that
-# names nothing — which reads in the record as the world denying a real
-# instance.
-#
-# The baseline reaches the same actions through a vendor tool whose schema
-# spells its arguments out, so declaring them here is parity rather than help.
+# `describe_action` resolves a component for these three and no others, so a
+# fourth arrives at `authorize` as a target naming nothing. The baseline
+# reaches the same actions through a vendor tool whose schema spells them out,
+# so this is parity rather than help.
 Action = Literal["restart_instance", "restart_service", "rollback_change"]
 
 SYSTEM_PROMPT = f"""\
@@ -112,14 +88,7 @@ def toolsets(
     mirror: TraceMirror | None = None,
     models: dict[str, str] | None = None,
 ) -> list[AbstractToolset[IncidentDeps]]:
-    """Memory, outbound, and the two seats the Lead can reach.
-
-    The narrowing used to happen here, by keeping the `operations` toolset and
-    filtering it to three names. Through the gateway there is one toolset and
-    its id says nothing, so that filter would have kept everything or nothing
-    depending on how it was written. `SEAT_TOOLS["lead"]` is the list now, and
-    it is the same list the containers enforce.
-    """
+    """Memory, outbound, and the two seats the Lead can reach."""
     mirror = mirror if mirror is not None else current_mirror()
     models = models or seat_models()
     if endpoints is None:
@@ -142,11 +111,7 @@ def _delegations(
     mirror: TraceMirror,
     models: dict[str, str],
 ) -> FunctionToolset[IncidentDeps]:
-    """The two seats, reached as tools.
-
-    Unnamespaced on purpose: nothing world-side happens when the Lead
-    delegates, so there is no `server.tool` these could honestly be called.
-    """
+    """The two seats, reached as tools."""
 
     # What control 1 said about the last finding. Triage is rebuilt for every
     # ask, so without this the seat that made an uncitable claim is never told
@@ -203,16 +168,7 @@ def _delegations(
         action: Action,
         target: str,
     ) -> dict[str, Any]:
-        """Send an affirmed cause to the Resolver to act on.
-
-        `target` is the identifier that `action` names: an instance id for
-        `restart_instance` (`settlement-1`), a component for `restart_service`
-        (`settlement`), a change id for `rollback_change` (`CHG-5088`).
-
-        `authorize` runs here, before the Resolver is built at all. A seat
-        dispatched for an action nobody may take has already cost a model
-        request by the time its own gate refuses.
-        """
+        """Send an affirmed cause to the Resolver to act on."""
         permitted = authorize(describe(ctx.deps, action, target))
         if not permitted.allowed:
             return _refused(permitted)
@@ -241,19 +197,7 @@ async def _run_seat(
     seat: str,
     seat_toolsets: list[AbstractToolset[IncidentDeps]],
 ) -> Any:
-    """One seat's run, under its own budget, against the shared usage counter.
-
-    Two things have to hold at once. `usage=ctx.usage` is what makes this
-    seat's tokens reach the run's total; without it the fan-out is invisible
-    and `max_input_tokens` cannot fail for this arm. But a shared counter
-    already holds what the Lead spent, so the limit is `spent + allowance` or
-    it is a cap on the whole run rather than this seat's share.
-
-    Running out is a result, not the end of the incident. The Lead is told and
-    reports the gap, which is what the per-seat budget exists to allow. So is a
-    seat that cannot produce its own output type: that is control 0, and it
-    comes back named rather than ending the run with a traceback.
-    """
+    """One seat's run, under its own budget, against the shared usage counter."""
     allowance = _budget(ctx.deps, seat)
     try:
         result = await agent.run(

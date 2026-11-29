@@ -1,34 +1,4 @@
-"""Markdown to a styled PDF, through the browser that is already here.
-
-    uv run python -m shift.evaluate.report runs/<dir> > docs/evaluation.md
-    uv run python -m shift.evaluate.export docs/evaluation.md docs/evaluation.pdf
-
-All three artifacts share a stem, so the markdown, the intermediate HTML and
-the PDF sort together and it is obvious which page produced which document.
-`docs/**` is ignored, so the first two stay local; the PDF is un-ignored by the
-commit that ships it.
-
-Two submitted artifacts come out of this — the evaluation write-up and the
-Proposta — and both have to look like the running system rather than like a
-different project. So every colour, size and family is read from `DESIGN.md`'s
-front matter through `shift.ui.theme`, the same parse the UI uses. Nothing is
-retyped and nothing is sampled off a screenshot.
-
-**Headless Chrome and not a PDF library.** A toolchain that has to be installed
-is a toolchain that is missing on the machine where the deadline is; Chrome is
-already a dependency of looking at the replay. The intermediate HTML is written
-beside the PDF and kept, because an intermediate you can open is the difference
-between fixing a layout and guessing at one.
-
-**The page declares no background.** `DESIGN.md` has one palette and it is dark
-— a night-watch room. A twenty-page dark PDF is bad to read and worse to print,
-and a submission gets printed. Tinting the page instead is worse than it
-sounds: `@page` carries a margin, so a body colour paints a filled rectangle
-inset in white with the text running right up to its edge. So paper stays
-paper, and the palette arrives in the ink, the rules and the accents — the ink
-is `surface`, the file's own darkest value. No hex here was invented, which is
-the rule `theme.color` exists to enforce.
-"""
+"""Markdown to a styled PDF, through the browser that is already here."""
 
 from __future__ import annotations
 
@@ -52,13 +22,7 @@ MARGIN = "14mm"
 
 
 def document(markdown: str, title: str) -> str:
-    """One self-contained HTML page, styled from the design tokens.
-
-    Self-contained because the PDF is printed from a `file://` url: a
-    stylesheet or a font fetched over the network is a page that renders
-    differently on a machine with no network, which is exactly the machine
-    somebody exports on at the last minute.
-    """
+    """One self-contained HTML page, styled from the design tokens."""
     from markdown_it import MarkdownIt
 
     rendered = MarkdownIt("commonmark").enable("table").enable("strikethrough").render(markdown)
@@ -71,11 +35,7 @@ def document(markdown: str, title: str) -> str:
 
 
 def stylesheet() -> str:
-    """The tokens, as print CSS.
-
-    Read through `theme` rather than re-parsed here: two readers of one file
-    is how the UI and the PDF come to disagree about what the palette is.
-    """
+    """The tokens, as print CSS."""
     tokens = theme.tokens()
     body = tokens["typography"]["body-sm"]
     mono = tokens["typography"]["label-md"]["fontFamily"]
@@ -146,17 +106,10 @@ ul {{ margin: 0.4em 0; padding-left: 1.2em; }}
 
 
 def write_pdf(html: str, destination: Path, keep_html: bool = True) -> Path:
-    """Print the page with headless Chrome. The HTML is kept beside it.
-
-    Chrome reads a `file://` url rather than stdin, so the page is written
-    first — and keeping it costs nothing and is the only way to see why a
-    table broke where it did.
-    """
+    """Print the page with headless Chrome. The HTML is kept beside it."""
     destination.parent.mkdir(parents=True, exist_ok=True)
     # Absolute, because Chrome does not resolve a relative `--print-to-pdf`
-    # against our working directory — it reports a path it cannot find and
-    # writes nothing. The page url below was already resolved; this is the
-    # other half of the same rule.
+    # against our working directory and writes nothing.
     destination = destination.resolve()
     page = destination.with_suffix(".html")
     page.write_text(html, encoding="utf-8")
@@ -209,9 +162,8 @@ def main(argv: list[str] | None = None) -> int:
 
     source, destination = arguments
     if source == "-" and sys.stdin.isatty():
-        # Nothing is piped in, so `read()` would block on a terminal that is
-        # never going to send EOF — silently, with no output, for as long as
-        # anyone is willing to wait. Which is what it did.
+        # Nothing is piped in, so `read()` would block on a terminal that
+        # never sends EOF, silently and for as long as anyone waits.
         print(
             "refusing to read stdin: nothing is piped in. Either pipe the "
             "write-up:\n"

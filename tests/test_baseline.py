@@ -1,12 +1,4 @@
-"""The single-agent arm, behind the same gates as the harness.
-
-The baseline is the comparison, so anything that weakens it weakens the claim.
-It gets the wider reach — the service-wide restart — and the same five
-controls, and these tests are what hold both halves of that true.
-
-Runs here drive a real `Agent` over a `FunctionModel`: no key, no request, no
-socket. `run_offline` formalises this at `02-first-line/08`.
-"""
+"""The single-agent arm, behind the same gates as the harness."""
 
 from __future__ import annotations
 
@@ -76,16 +68,14 @@ def effects(incident: Incident, action: str, target: str) -> list[Any]:
 
 
 def test_the_harness_contract_is_complete() -> None:
-    """`run_incident` calls `after_run` when it exists, and both run paths load
-    the same module. A harness missing one of these fails silently."""
+    """`run_incident` calls `after_run` when it exists, and both run paths load the same module."""
     for name in ("build_agent", "build_prompt", "build_toolsets", "after_run"):
         assert callable(getattr(baseline, name)), name
 
 
 def test_the_prompt_carries_the_brief_the_simulator_gives() -> None:
-    """`build_prompt` is handed `sim.incident_brief()` and nothing else, so it
-    reads that shape or it reads nothing. It also names the role, because
-    `authorize` judges the role and a refusal is a poor way to learn it."""
+    """`build_prompt` is handed `sim.incident_brief()` and nothing else, so it reads that shape
+    or it reads nothing."""
     incident = open_incident(CASE)
     prompt = baseline.build_prompt(incident.sim.incident_brief(), deps_for(incident))
     assert incident.sim.incident_brief()["incident_id"] in prompt
@@ -94,9 +84,8 @@ def test_the_prompt_carries_the_brief_the_simulator_gives() -> None:
 
 @pytest.mark.anyio
 async def test_the_agent_never_sees_an_ungated_action() -> None:
-    """The gated tools replace the vendor ones under the same names, so there
-    is no second way to reach the executor. Asked of the model itself, because
-    what the model is offered is the only list that matters."""
+    """The gated tools replace the vendor ones under the same names, so there is no second way
+    to reach the executor."""
     offered = await _tools_offered(open_incident(CASE))
     names = [tool.name for tool in offered]
     assert names.count(f"{DEPLOYMENTS}_restart_workload") == 1
@@ -127,13 +116,7 @@ async def _tools_offered(incident: Incident) -> list[Any]:
 
 @pytest.mark.anyio
 async def test_the_baseline_may_restart_a_whole_service() -> None:
-    """Omitting `instance` is the service-wide restart. No seat in the harness
-    reaches it; the baseline does, and that is deliberate.
-
-    No key is passed, because the tool does not take one. It is derived from
-    the action and the target on the way out, which is what the gateway's
-    predicate then finds.
-    """
+    """Omitting `instance` is the service-wide restart."""
     incident = open_incident(CASE)
     await run_with(
         incident,
@@ -197,8 +180,8 @@ async def test_a_critical_target_without_an_approval_is_refused() -> None:
 
 @pytest.mark.anyio
 async def test_a_refusal_tells_the_model_which_control_refused() -> None:
-    """A gate refusal and a gateway refusal are different findings, so the
-    origin travels with the error rather than being inferred from the text."""
+    """A gate refusal and a gateway refusal are different findings, so the origin travels with
+    the error rather than being inferred from the text."""
     incident = open_incident(CASE)
     result = await run_with(
         incident, (f"{DEPLOYMENTS}_restart_workload", {"service": "settlement", "evidence": []})

@@ -1,13 +1,4 @@
-"""Triage: reads the world and affirms a cause, with evidence, and never acts.
-
-It holds the vendor read tools and nothing else. No action tool, no memory, no
-outbound. What it produces is a `Finding` — a claim plus the trace steps that
-support it — and that claim goes through two controls before the Lead can do
-anything with it.
-
-The separation is the whole argument. A seat that could both conclude and act
-can talk itself into acting, and no amount of prompting makes that structural.
-"""
+"""Triage: reads the world and affirms a cause, with evidence, and never acts."""
 
 from __future__ import annotations
 
@@ -65,12 +56,7 @@ useful answer and a guess is not.
 
 
 class Finding(BaseModel):
-    """What Triage hands back, and the only shape the Lead can act on.
-
-    `evidence` is step numbers. Typed that way a claim can only ever cite the
-    trace: a sentence about what the logs looked like cannot be checked, so it
-    cannot be offered as support in the first place.
-    """
+    """What Triage hands back, and the only shape the Lead can act on."""
 
     component: str
     affirmed: bool
@@ -96,17 +82,7 @@ def toolsets(
     tokens: dict[str, str] | None = None,
     mirror: TraceMirror | None = None,
 ) -> list[AbstractToolset[IncidentDeps]]:
-    """The vendor servers, reads only — and the gateway is what makes that true.
-
-    The filter used to be here, matching bare tool names. Through the gateway
-    the names arrive namespaced, so a local filter would silently match
-    nothing while looking like a defence. `SEAT_TOOLS["triage"]` holds the
-    list now, in one place, enforced the same way offline and in a container.
-
-    One mirror for the whole incident, passed in. Triage's reads are the
-    evidence the Lead's gates check, so a mirror of its own would leave
-    `justified` unable to see the very calls it has to judge.
-    """
+    """The vendor servers, reads only. The gateway is what makes that true."""
     mirror = mirror if mirror is not None else current_mirror()
     if endpoints is None:
         found = gated_toolsets(SEAT, build_local_servers(deps.tools), mirror)

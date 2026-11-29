@@ -1,24 +1,4 @@
-"""Shared test plumbing: the anyio backend, and HTTP without a socket.
-
-`anyio_backend` is what turns `@pytest.mark.anyio` into a running test. The
-plugin ships with anyio itself, which fastmcp already depends on, so there is
-no pytest-asyncio here and no async mode to configure.
-
-Everything served in `shift/world` is an ASGI app, so the tests talk to the
-app object through `httpx.ASGITransport`. The request is a real HTTP request —
-real headers, real status codes, the same authorization middleware the
-containers run — and the suite still runs with no network (`00-main.md` §6).
-
-**What this cannot see.** `ASGITransport` runs the app inline in the caller's
-task, so every request shares one context. Anything that depends on requests
-arriving in *different* contexts — a lifespan entered under one request and
-left under the next — passes here and fails under uvicorn. That is a real bug
-this harness missed once already (`shift/world/control.py`, `World._hold`).
-Bring the stack up by hand when the change is about tasks or lifetimes.
-
-`httpx2` is what fastmcp and starlette both use; plain `httpx` is not
-installed.
-"""
+"""Shared test plumbing: the anyio backend, and HTTP without a socket."""
 
 from __future__ import annotations
 
@@ -44,11 +24,7 @@ def http_client(app: Any) -> httpx.AsyncClient:
 
 
 def asgi_factory(app: Any, spy: list[dict[str, str]] | None = None) -> Any:
-    """An `McpHttpClientFactory` that talks to `app` instead of to a port.
-
-    `spy`, when given, collects the headers of every request made through it,
-    which is how a test sees what the operator presented.
-    """
+    """An `McpHttpClientFactory` that talks to `app` instead of to a port."""
 
     # The three named parameters are `McpHttpClientFactory`'s, so pyright
     # accepts the factory; `**rest` is there because fastmcp actually passes

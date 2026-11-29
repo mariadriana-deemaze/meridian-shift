@@ -1,20 +1,4 @@
-"""The facts an action is judged against, from wherever the world is.
-
-`describe_action` reads them off a simulator. Over a network the operator has
-none, and the facts are all world-owned: whether the target resolves to a
-critical component, whether the trading session is open, which approval backs
-the request. So it asks.
-
-What comes back is an `ActionRequest` with no verdict in it. The policy stays
-in `gates.py` and runs operator-side either way, so both topologies enforce one
-set of rules.
-
-A gate the operator calls on itself is a declaration, not an enforcement. It
-makes the arm say why it believed it was allowed, deterministically and outside
-the model, and puts a refusal in the record. Nothing here stops an arm that
-never calls it. That takes a control in front of the resource, on a network the
-operator cannot route around, and the gateway does not exist yet.
-"""
+"""The facts an action is judged against, from wherever the world is."""
 
 from __future__ import annotations
 
@@ -47,12 +31,7 @@ def described_by(describer: Describer) -> Iterator[None]:
 def describe(
     deps: IncidentDeps, action: str, target: str, confirmation_ref: str | None = None
 ) -> ActionRequest:
-    """The same `ActionRequest` either way, so the gates cannot tell them apart.
-
-    The remote answer is rebuilt through the constructor, so a renamed field
-    fails here instead of arriving as a missing key that reads as "not
-    critical".
-    """
+    """The same `ActionRequest` either way, so the gates cannot tell them apart."""
     remote = _REMOTE.get()
     if remote is None:
         return describe_action(deps, action, target, confirmation_ref)

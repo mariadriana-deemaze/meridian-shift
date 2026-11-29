@@ -1,9 +1,4 @@
-"""Opening one incident from a case file, in one process.
-
-No HTTP, no MCP, no model and no key. `MeridianTools` is called directly here,
-which is true only of this phase: from `02-first-line` on, every tool call is an
-MCP call.
-"""
+"""Opening one incident from a case file, in one process."""
 
 import re
 from pathlib import Path
@@ -32,7 +27,7 @@ def test_the_incident_id_comes_from_the_case_not_the_filename(tmp_path: Path) ->
 
 
 def test_checks_resolve_as_a_sibling_of_cases() -> None:
-    # parent.parent / "checks", the simulator's own rule — not parent / "checks"
+    # parent.parent / "checks", the simulator's own rule, not parent / "checks"
     assert open_incident(CASE).checks_path == CASE.parent.parent / "checks" / "t-minimal.yaml"
 
 
@@ -56,8 +51,8 @@ def test_an_unparseable_case_raises_a_nameable_error(tmp_path: Path) -> None:
 
 
 def test_a_case_with_no_id_raises_a_nameable_error(tmp_path: Path) -> None:
-    """`load_scenario` does `data.pop("id")`, so a case with no id raises a bare
-    KeyError naming 'id' and nothing else. Same class of failure as bad YAML."""
+    """`load_scenario` does `data.pop("id")`, so a case with no id raises a bare KeyError naming
+    'id' and nothing else."""
     anonymous = tmp_path / "anonymous.yaml"
     anonymous.write_text("title: no id here\nincident: {summary: x}\n", encoding="utf-8")
     with pytest.raises(ValueError, match=re.escape("anonymous.yaml")):

@@ -1,14 +1,4 @@
-"""The orchestrated arm: a Lead with two specialists behind it.
-
-One harness module, the same four functions the baseline exposes, because the
-runner loads both the same way. What differs is underneath: the agent this
-builds reaches no server, and everything it knows or does passed through a
-seat and a control on the way.
-
-`SEAT` is `lead`, which is what `run_incident` reads to decide whose budget
-governs the top-level run. The other two seats take theirs from `deps.budgets`
-when the Lead dispatches them.
-"""
+"""The orchestrated arm: a Lead with two specialists behind it."""
 
 from __future__ import annotations
 
@@ -29,12 +19,7 @@ build_agent = lead.build_agent
 
 
 def build_prompt(brief: Mapping[str, Any], deps: IncidentDeps) -> str:
-    """The brief, plus who is on duty.
-
-    Word for word the baseline's, and that is the rule rather than an
-    accident: whatever procedural help one arm's prompt gives, the other's
-    gives too, or the comparison measures prompting instead of structure.
-    """
+    """The brief, plus who is on duty."""
     alert = f" Related alert: {brief['alert_id']}." if brief.get("alert_id") else ""
     return (
         f"Incident {brief['incident_id']} ({brief['time']}): {brief['summary']}{alert}\n"
@@ -48,16 +33,7 @@ def build_toolsets(
     tokens: Mapping[str, str] | None = None,
     mirror: TraceMirror | None = None,
 ) -> list[AbstractToolset[IncidentDeps]]:
-    """What the Lead holds. The specialists are reached through it, not here.
-
-    One mirror for the whole incident. Triage's reads are the evidence the
-    Lead's gates check, so a mirror per seat would leave `justified` unable to
-    see the calls it has to judge.
-
-    `current_mirror()` and not a fresh one, so the run's mirror is the run's:
-    built here, the calls it collected reached no further than this function
-    and the record could not say which seat made which.
-    """
+    """What the Lead holds. The specialists are reached through it, not here."""
     return lead.toolsets(
         deps,
         dict(endpoints) if endpoints is not None else None,

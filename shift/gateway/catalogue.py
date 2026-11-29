@@ -1,14 +1,4 @@
-"""What the servers actually offer, and a fingerprint of each tool.
-
-A tool's description is part of the prompt. A server that changes one has
-changed what the model is told, without changing a name, a server or a seat —
-so an allow-list of names cannot see it. The fingerprint can.
-
-`meridian.mcp_servers inspect` does this for the three vendor servers and is
-where the shape comes from, down to the truncated digest. It does not know
-about `operations`, which is ours and not in its table, so the walk lives here
-instead of being imported.
-"""
+"""What the servers actually offer, and a fingerprint of each tool."""
 
 from __future__ import annotations
 
@@ -24,12 +14,7 @@ DIGEST = 12
 
 
 def fingerprint(description: str | None) -> str:
-    """The first twelve hex of the description's sha256.
-
-    Truncated, matching the generator this was taken from. Twelve hex is 48
-    bits: far too short for a signature, and far more than enough to notice a
-    description that was rewritten.
-    """
+    """The first twelve hex of the description's sha256."""
     return hashlib.sha256((description or "").encode()).hexdigest()[:DIGEST]
 
 
@@ -55,12 +40,7 @@ async def describe(servers: dict[str, FastMCP]) -> list[dict[str, Any]]:
 
 
 def locked(path: Path | None = None) -> dict[tuple[str, str], str]:
-    """The committed catalogue, as `(server, tool) -> fingerprint`.
-
-    An empty mapping when the file is absent, which is not the same as an
-    empty lock: `policy.approved` refuses on a miss, so a gateway with no lock
-    file refuses everything rather than permitting everything.
-    """
+    """The committed catalogue, as `(server, tool) -> fingerprint`."""
     where = path or LOCK_PATH
     if not where.is_file():
         return {}

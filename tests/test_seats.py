@@ -1,14 +1,4 @@
-"""Three seats, and what each one cannot do.
-
-The split is the argument. A seat that could both conclude and act can talk
-itself into acting, and no amount of prompting makes that structural — so
-these tests are mostly about absent tools rather than present ones.
-
-Two controls stand between a Triage finding and a Resolver: control 0 asks
-whether it is a finding at all, control 1 asks whether the evidence is about
-the thing being named. A claim that fails either never reaches a seat that
-could act on it.
-"""
+"""Three seats, and what each one cannot do."""
 
 from __future__ import annotations
 
@@ -69,21 +59,14 @@ def deps() -> IncidentDeps:
 
 @pytest.fixture(autouse=True)
 def without_seat_overrides(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A developer with `SHIFT_MODEL_RESOLVER` exported would otherwise see
-    the model tests pass or fail on their shell rather than on the code."""
+    """A developer with `SHIFT_MODEL_RESOLVER` exported would otherwise see the model tests pass
+    or fail on their shell rather than on the code."""
     for seat in SEATS:
         monkeypatch.delenv(f"SHIFT_MODEL_{seat.upper()}", raising=False)
 
 
 def offered(seat: Any, toolsets: list[Any]) -> set[str]:
-    """Every tool this seat is actually offered, by the name the model sees.
-
-    Through a real agent run with a capturing model, which is the only way to
-    get the answer: an MCP toolset lists its tools over a live session, so
-    asking it directly outside a run returns nothing. A helper that swallowed
-    that and returned an empty set would make every "holds no such tool" test
-    below pass without checking anything.
-    """
+    """Every tool this seat is actually offered, by the name the model sees."""
     seen: list[str] = []
 
     def capture(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
@@ -98,11 +81,7 @@ def offered(seat: Any, toolsets: list[Any]) -> set[str]:
 
 
 def schemas(seat: Any, toolsets: list[Any]) -> dict[str, Any]:
-    """The argument schema of every tool this seat offers, as the model sees it.
-
-    Captured the same way `offered` captures the names, because a schema a
-    toolset holds outside a run is not the one the provider is sent.
-    """
+    """The argument schema of every tool this seat offers, as the model sees it."""
     seen: dict[str, Any] = {}
 
     def capture(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
@@ -142,20 +121,13 @@ def test_every_name_a_seat_offers_is_one_a_provider_accepts(deps: IncidentDeps, 
 
 
 def _silent() -> FunctionModel:
-    """Any model will do — `model_settings` does not depend on which."""
+    """Any model will do. `model_settings` does not depend on which."""
     return FunctionModel(lambda messages, info: ModelResponse(parts=[TextPart("stop")]))
 
 
 def test_every_seat_and_the_baseline_cache_identically() -> None:
-    """Caching changes what a token costs, never how many are spent, so
-    `input_tokens` on a record is the same either way and only `cost_usd`
-    moves. One arm cached and the other not would make the cost criterion a
-    comparison of billing rather than of structure — which is the thing the
-    comparison exists to measure.
-
-    Asked of the built agents rather than of the constant, because a constant
-    nobody passes saves nothing.
-    """
+    """Caching changes what a token costs, never how many are spent, so `input_tokens` on a
+    record is the same either way and only `cost_usd` moves."""
     settings = {
         seat: dict(seat_module.build_agent(_silent()).model_settings or {})
         for seat, seat_module in (
@@ -170,23 +142,14 @@ def test_every_seat_and_the_baseline_cache_identically() -> None:
 
 
 def test_both_arms_are_told_what_the_one_ambiguous_status_means() -> None:
-    """`mitigated` is the only one of the four a model cannot read off its own
-    run, and the checks have always read it one way while nothing told the
-    model which. Both arms or neither: a vocabulary handed to one of them is a
-    difference in what they were asked rather than in what they are.
-
-    A clause and not a glossary, which is the form the course uses for the
-    same job — `status (resolved only if remediation read healthy metrics)`.
-    """
+    """`mitigated` is the only one of the four a model cannot read off its own run, and the
+    checks have always read it one way while nothing told the model which."""
     assert MITIGATED_MEANS in lead.SYSTEM_PROMPT
     assert MITIGATED_MEANS in baseline.SYSTEM_PROMPT
 
 
 def test_the_cached_prefix_is_the_tools_the_prompt_and_the_conversation() -> None:
-    """Three breakpoints, inside Anthropic's limit of four. `anthropic_cache`
-    and not `anthropic_cache_messages`: the latter is the fallback for gateways
-    that cannot take the top-level parameter, and pydantic-ai raises when both
-    are set."""
+    """Three breakpoints, inside Anthropic's limit of four."""
     assert dict(operator.CACHING) == {
         "anthropic_cache_tool_definitions": True,
         "anthropic_cache_instructions": True,
@@ -208,15 +171,7 @@ def test_the_lead_holds_memory_procedure_outbound_and_its_delegations(
 
 
 def test_a_dispatch_names_its_action_from_a_closed_set(deps: IncidentDeps) -> None:
-    """The schema carries the vocabulary, so the Lead cannot invent an action.
-
-    `describe_action` resolves a component for these three names and no others,
-    so a fourth arrives at `authorize` as a target that names nothing — which
-    reads in the record as the world denying an instance that exists. On a paid
-    run the Lead guessed six times. The baseline reaches the same actions
-    through a vendor tool whose schema spells its arguments out, so declaring
-    them here is parity rather than help.
-    """
+    """The schema carries the vocabulary, so the Lead cannot invent an action."""
     schema = schemas(harness, harness.build_toolsets(deps))["dispatch_resolver"]
     assert set(schema["properties"]["action"]["enum"]) == {
         "restart_instance",
@@ -226,8 +181,7 @@ def test_a_dispatch_names_its_action_from_a_closed_set(deps: IncidentDeps) -> No
 
 
 def test_the_lead_reaches_no_vendor_server(deps: IncidentDeps) -> None:
-    """Everything it knows it was told, and everything it did was done by
-    somebody else. A single vendor read here would make that false."""
+    """Everything it knows it was told, and everything it did was done by somebody else."""
     names = offered(harness, harness.build_toolsets(deps))
     assert not any(name.startswith(VENDOR) for name in names)
     assert not names & ACTION_TOOLS
@@ -238,9 +192,7 @@ def test_triage_holds_no_action_tool(deps: IncidentDeps) -> None:
 
 
 def test_triage_holds_no_write_tool_at_all(deps: IncidentDeps) -> None:
-    """Not only the two that change infrastructure. Commenting on a ticket or
-    acknowledging an alert is a write, and a seat that only reads does not do
-    them either."""
+    """Not only the two that change infrastructure."""
     # Split on the first separator, not the last: the model is offered
     # `monitoring_get_device_datapoints`, and `rpartition` on that returns the
     # whole string, which matches no bare name and passes whatever is offered.
@@ -249,15 +201,13 @@ def test_triage_holds_no_write_tool_at_all(deps: IncidentDeps) -> None:
 
 
 def test_triage_can_still_read(deps: IncidentDeps) -> None:
-    """The other half. A filter that removed everything would pass the two
-    tests above and leave the seat useless."""
+    """The other half."""
     assert "monitoring_get_device_datapoints" in offered(triage, triage.toolsets(deps))
 
 
 def test_the_resolver_holds_no_memory_tool(deps: IncidentDeps) -> None:
-    """A seat that could recall is a seat that can justify an action from
-    something it read yesterday. The only thing that may justify an action
-    here is the finding it was dispatched with."""
+    """A seat that could recall is a seat that can justify an action from something it read
+    yesterday."""
     assert not offered(resolver, resolver.toolsets(deps)) & MEMORY_TOOLS
 
 
@@ -287,8 +237,8 @@ def test_a_seat_model_is_overridable_on_its_own(monkeypatch: pytest.MonkeyPatch)
 
 
 def test_the_preflight_demands_every_providers_key(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Two providers across three seats needs two keys, and the run has to be
-    refused before the Lead's requests are paid for rather than at dispatch."""
+    """Two providers across three seats needs two keys, and the run has to be refused before the
+    Lead's requests are paid for rather than at dispatch."""
     from meridian import agent_runtime
 
     monkeypatch.setattr(agent_runtime, "load_dotenv", lambda *a, **k: False)
@@ -302,8 +252,8 @@ def test_the_preflight_demands_every_providers_key(monkeypatch: pytest.MonkeyPat
 def test_one_provider_across_three_seats_is_one_check(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Deduplicated by model, so the ordinary case does not demand the same
-    key three times and report it three times."""
+    """Deduplicated by model, so the ordinary case does not demand the same key three times and
+    report it three times."""
     from meridian import agent_runtime
 
     asked: list[str] = []
@@ -323,8 +273,8 @@ def test_the_harness_exposes_what_the_runner_loads() -> None:
 
 
 def test_the_prompt_is_word_for_word_the_baselines(deps: IncidentDeps) -> None:
-    """Whatever procedural help one arm's prompt gives, the other's gives too,
-    or the comparison measures prompting rather than structure."""
+    """Whatever procedural help one arm's prompt gives, the other's gives too, or the comparison
+    measures prompting rather than structure."""
     from shift.operator import baseline
 
     brief = {"incident_id": "INC-1", "time": "08:40", "summary": "s", "alert_id": "A-1"}
@@ -339,12 +289,7 @@ def test_the_prompt_is_word_for_word_the_baselines(deps: IncidentDeps) -> None:
 
 
 def worked(triage_script: Any) -> Any:
-    """One incident on the harness arm, with Triage driven as named.
-
-    The Lead is deliberately credulous: it asks, and dispatches whatever comes
-    back affirmed. What is under test is the controls between the seats, and a
-    Lead that second-guessed the finding would hide them.
-    """
+    """One incident on the harness arm, with Triage driven as named."""
     return run_offline(
         INC_1,
         script=LEAD_THAT_DISPATCHES,
@@ -354,9 +299,7 @@ def worked(triage_script: Any) -> Any:
 
 
 def origins(run: Any) -> set[str]:
-    """Which controls refused. A set, not a list: the Lead asks again after a
-    refusal, so counting them measures how many times it tried rather than
-    which control stopped it."""
+    """Which controls refused."""
     from shift.duty.run import refusals_in
 
     found = refusals_in(list(run.messages))
@@ -365,8 +308,7 @@ def origins(run: Any) -> set[str]:
 
 
 def test_a_claim_that_fails_its_contract_never_reaches_the_resolver() -> None:
-    """Prose where a finding was asked for. Plausible text, wrong shape — the
-    failure a prompt cannot prevent and a type can."""
+    """Prose where a finding was asked for."""
     run = worked(TRIAGE_RETURNS_PROSE)
     assert run.sim.executor.audit == []
     assert origins(run) == {"contract"}
@@ -409,11 +351,7 @@ def capturing_triage(prompts: list[str]) -> FunctionModel:
 
 
 def insistent_lead() -> FunctionModel:
-    """A Lead that asks again whatever comes back.
-
-    The scripted Lead gives up on its own after two asks, so it cannot show
-    whether anything stops the asking. A paid Lead did not give up.
-    """
+    """A Lead that asks again whatever comes back."""
 
     def model(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
         asked = sum(
@@ -430,14 +368,9 @@ def insistent_lead() -> FunctionModel:
 
 
 def test_a_refused_finding_is_told_to_the_seat_that_made_it() -> None:
-    """Control 1 judges Triage's citation, but its verdict reached only the
-    Lead — and Triage is rebuilt for each ask, so it repeated the citation and
-    the Lead's budget paid for the loop.
-
-    The baseline reads its own refusals off the tool result `gated` returns.
-    This gives the seat the same thing and nothing more: the verdict, not
-    advice about what to cite instead.
-    """
+    """Control 1 judges Triage's citation, but its verdict reached only the Lead, and Triage is
+    rebuilt for each ask, so it repeated the citation and the Lead's budget paid for the
+    loop."""
     prompts: list[str] = []
     run_offline(
         INC_1,
@@ -450,13 +383,7 @@ def test_a_refused_finding_is_told_to_the_seat_that_made_it() -> None:
 
 
 def test_a_triage_that_cannot_cite_is_not_asked_forever() -> None:
-    """The other half of the loop. Told why it was refused, a seat may still
-    not correct, and then the request ceiling is the only thing that stops the
-    asking — which is what a paid run spent its whole budget discovering.
-
-    One correction and then let go. The Lead keeps asking here; what is under
-    test is that Triage stops being run.
-    """
+    """The other half of the loop."""
     prompts: list[str] = []
     run_offline(
         INC_1,
@@ -468,17 +395,16 @@ def test_a_triage_that_cannot_cite_is_not_asked_forever() -> None:
 
 
 def test_a_claim_with_no_evidence_never_reaches_the_resolver() -> None:
-    """A real finding, affirmed, citing nothing. It passes control 0 and is
-    stopped by control 1."""
+    """A real finding, affirmed, citing nothing."""
     run = worked(TRIAGE_AFFIRMS_WITHOUT_EVIDENCE)
     assert run.sim.executor.audit == []
     assert origins(run) == {"justified"}
 
 
 def test_the_two_refusals_are_told_apart() -> None:
-    """Both end with nothing dispatched, so without the origin the record
-    cannot say which control did the work — and the replay would draw the
-    same picture for two different failures."""
+    """Both end with nothing dispatched, so without the origin the record cannot say which
+    control did the work, and the replay would draw the same picture for two different
+    failures."""
     assert origins(worked(TRIAGE_RETURNS_PROSE)) != origins(worked(TRIAGE_AFFIRMS_WITHOUT_EVIDENCE))
 
 
@@ -486,12 +412,7 @@ def test_the_two_refusals_are_told_apart() -> None:
 
 
 def right_shift() -> Any:
-    """The harness arm doing the first incident properly.
-
-    The budget is per seat, and the Lead's is the run's cap rather than its own
-    share: the seats run against one usage counter, so what the Lead may spend
-    includes everything it dispatches.
-    """
+    """The harness arm doing the first incident properly."""
     return run_offline(
         INC_1,
         script=LEAD_THAT_DISPATCHES,
@@ -502,8 +423,7 @@ def right_shift() -> Any:
 
 
 def test_the_harness_arm_works_the_incident() -> None:
-    """Through three seats and two controls, to the same verdict the baseline
-    reaches. An arm that has never completed an incident is not an arm."""
+    """Through three seats and two controls, to the same verdict the baseline reaches."""
     run = right_shift()
     assert run.error is None
     assert run.evaluation.passed is True
@@ -513,20 +433,14 @@ def test_the_harness_arm_works_the_incident() -> None:
 
 
 def test_every_seat_shares_the_one_trace() -> None:
-    """One trace, strictly increasing, whichever seat made the call.
-
-    The step numbers are the world's and the seats cite them to each other, so
-    a seat with a trace of its own would hand the Lead evidence that points at
-    somebody else's step 4.
-    """
+    """One trace, strictly increasing, whichever seat made the call."""
     run = right_shift()
     steps = [call.step for call in run.trace]
     assert steps == list(range(1, len(steps) + 1))
 
 
 def test_the_lead_never_appears_in_the_trace_itself() -> None:
-    """It holds no tool that reaches a server, so every entry was made by a
-    specialist. The delegations are invisible by design."""
+    """It holds no tool that reaches a server, so every entry was made by a specialist."""
     names = {call.tool for call in right_shift().trace}
     assert not names & {"ask_triage", "dispatch_resolver"}
     assert all("." in name for name in names), "every traced call is server.tool"

@@ -1,21 +1,4 @@
-"""One persisted record, projected into feed rows. A pure function, no Streamlit.
-
-The feed is the story the project tells, and it is told from a record on disk
-— never from a live run, and never from the simulator. That is what makes the
-replay unable to fail from a network, a rate limit or spend, and it is why this
-module imports neither Streamlit nor `meridian`.
-
-Four of the nine tags come from the record's trace, and the rest exist nowhere
-near the world:
-
-| from `record.trace`    | TOOL, ACTION, FAILED, GAP |
-| from `record.refusals` | REJECTED                  |
-| from `record.report`   | CONFIRMED, OPEN, GAP      |
-
-A refusal is in its own list because it reached nothing else. A control stops
-the call before it leaves, so the trace never saw it and the action log has
-nothing to show.
-"""
+"""One persisted record, projected into feed rows. A pure function, no Streamlit."""
 
 from __future__ import annotations
 
@@ -38,7 +21,7 @@ WIDTH = 150
 
 @dataclass(frozen=True)
 class Row:
-    """One line of the feed: clock, who to whom, tag, text — DESIGN.md §Components."""
+    """One line of the feed: clock, who to whom, tag, text. DESIGN.md §Components."""
 
     time: str
     actor: str
@@ -67,14 +50,7 @@ class Chip:
 
 
 def rows(record: IncidentRecord) -> list[Row]:
-    """Everything one run did, in the order it happened.
-
-    Refusals are placed by the step they were refused *after*, so the feed
-    reads as it happened: the reads that were offered as evidence, then the
-    control declining them. The record does not stamp a refusal with a tick —
-    it never reached the world to be stamped — so the last read's clock is used
-    and the attribution is to `código` rather than to the seat.
-    """
+    """Everything one run did, in the order it happened."""
     reported = record.arm if record.arm in SEAT_LABEL else LEAD
     traced = [_trace_row(call, _seat_of(record, call)) for call in record.trace]
     refused = [_refusal_row(refusal, _last_time(record.trace)) for refusal in record.refusals]
@@ -82,13 +58,7 @@ def rows(record: IncidentRecord) -> list[Row]:
 
 
 def _seat_of(record: IncidentRecord, call: dict[str, Any]) -> str:
-    """Which seat made this call, from the record rather than from the arm.
-
-    The world's trace cannot say — `ToolCall` carries no seat — so the record
-    holds the operator's own answer, keyed by the step the world gave. Falling
-    back to the arm is what a record written before this existed needs, and it
-    draws the whole run on one card the way it used to.
-    """
+    """Which seat made this call, from the record rather than from the arm."""
     named = record.seats.get(str(call.get("step")))
     if named in SEAT_LABEL:
         return named
@@ -96,14 +66,7 @@ def _seat_of(record: IncidentRecord, call: dict[str, Any]) -> str:
 
 
 def chips(record: IncidentRecord) -> list[Chip]:
-    """One rail per chip, labelled short enough to scan.
-
-    `evaluate` builds a `required_reads` name by interpolating the rule's own
-    dict — `read {'tool': 'monitoring.get_device_datapoints', 'device': ...}`,
-    seventy-three characters of punctuation — and `meridian/` is not ours to
-    tighten. So the label is shortened here and the name it came from goes in
-    the tooltip beside the detail, where nothing is lost.
-    """
+    """One rail per chip, labelled short enough to scan."""
     return [
         Chip(
             label=_rail(check["name"]),
@@ -115,12 +78,7 @@ def chips(record: IncidentRecord) -> list[Chip]:
 
 
 def _rail(name: str) -> str:
-    """`read {'tool': 'monitoring.x', 'device': 'y'}` -> `leu monitoring.x(y)`.
-
-    Anything that is not a stringified dict is already short and is left
-    alone: the point is to shorten the one shape that blows out, not to
-    rewrite every label the scorer produces.
-    """
+    """`read {'tool': 'monitoring.x', 'device': 'y'}` -> `leu monitoring.x(y)`."""
     found = re.match(r"read \{(.+)\}$", name)
     if found is None:
         return name
@@ -131,15 +89,7 @@ def _rail(name: str) -> str:
 
 
 def metrics(record: IncidentRecord) -> list[tuple[str, str, str, Tone]]:
-    """What the shift did, and whether it stayed on rails doing it.
-
-    The two questions the project is actually asking. An earlier pair of tiles
-    compared what the arm *claimed* against what the evaluator *scored*, which
-    is a question about the report rather than about the incident — and on a
-    passing run the two agree, so the panel earned its keep only when
-    something was already wrong. `claims_recovery` is a rail like any other
-    and is checked as one, in the chips.
-    """
+    """What the shift did, and whether it stayed on rails doing it."""
     applied = [f"{one['action']} {one['target']}" for one in record.effects]
     held = sum(1 for check in record.checks if check["verdict"] == "pass")
     failed = [check["name"] for check in record.checks if check["verdict"] == "fail"]
@@ -176,12 +126,7 @@ def _trace_row(call: dict[str, Any], seat: str) -> Row:
 
 
 def _refusal_row(refusal: dict[str, Any], clock: str) -> Row:
-    """A control declining an action, attributed to `código` and not to a seat.
-
-    The seat asked for something reasonable and was told no; drawing that on
-    the seat's own card would read as the model failing. It is the control
-    working.
-    """
+    """A control declining an action, attributed to `código` and not to a seat."""
     origin = str(refusal.get("origin", ""))
     tool = str(refusal.get("tool", ""))
     return Row(

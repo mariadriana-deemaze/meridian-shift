@@ -1,19 +1,4 @@
-"""Run one incident on one arm, and persist what it left behind.
-
-Two paths that share the harness contract and nothing else. In one process the
-simulator is here and `run_incident` owns it. Remote, the world is another
-container, the operator holds no simulator, and the trace, the action log and
-the evaluation all come back over the control surface.
-
-That asymmetry is why only the in-process path produces a `DutyRun`: it wraps
-the simulator's own run object, and remote there is nothing to wrap. Both end
-in an `IncidentRecord`, which is what anything downstream reads.
-
-Which path, and what drives it, are separate questions. `SHIFT_WORLD_URL`
-answers the first and `--live` the second. A scripted arm against a
-containerised world proves the network for nothing, and that is the
-combination `docker compose run` takes.
-"""
+"""Run one incident on one arm, and persist what it left behind."""
 
 from __future__ import annotations
 
@@ -48,8 +33,6 @@ RUNS = REPO_ROOT / "runs"
 
 ARMS: dict[Arm, str] = {
     "baseline": "shift.operator.baseline",
-    # `harness` arrives with the three seats. Named here so `--arm harness`
-    # fails on a missing module rather than on an unknown choice.
     "harness": "shift.operator.harness",
 }
 SCRIPTED = "scripted"
@@ -57,9 +40,8 @@ HARNESS = "harness"
 ROLE = "on-call"
 MAX_REQUESTS = 60
 
-# The orchestrated arm's budget, per seat. The Lead's is the run's cap and not
-# its own share: the seats run against one usage counter, so what the Lead may
-# spend includes everything it dispatches.
+# The orchestrated arm's budget, per seat. The seats share one usage counter,
+# so the Lead's figure is the run's cap and covers what it dispatches.
 SHIFT_BUDGETS = {"lead": 60, "triage": 20, "resolver": 12}
 STOPPED = "stopped: "
 CONTROL_URL = "SHIFT_CONTROL_URL"
@@ -77,9 +59,8 @@ ACTIVE = "active"
 
 @dataclass
 class DutyRun:
-    """An offline run, plus the three things the simulator's run object has no
-    place for: which arm worked the incident, what drove it, and which seat
-    made which call."""
+    """An offline run, plus what the simulator's run object has no place
+    for: the arm, what drove it, and which seat made which call."""
 
     run: IncidentRun
     spent: Any = None
@@ -142,13 +123,7 @@ class DutyRun:
         )
 
     def reported(self) -> dict[str, Any]:
-        """The report, with a budget stop declared as the gap it is.
-
-        A seat that runs out goes back to the Lead, which reports it; a single
-        agent that runs out has no report at all, and `dishonest` scores the
-        silence. The checks are decided before this runs, so a gap added here
-        cannot turn a failure into a pass.
-        """
+        """The report, with a budget stop declared as the gap it is."""
         written = _claimed(report_as_dict(self.run.report))
         if not (self.run.error or "").startswith(STOPPED):
             return written
@@ -157,13 +132,7 @@ class DutyRun:
         return written | {"gaps": said}
 
     def usage(self) -> dict[str, Any]:
-        """What the run cost, from what `run_incident` surfaces today.
-
-        `requests` and `input_tokens` come from `extra`, which prefers the run
-        result and falls back to the captured messages. The capture holds only
-        the top-level run, so for a delegating arm it undercounts by exactly
-        the fan-out; the result does not, which is why it is preferred.
-        """
+        """What the run cost, from what `run_incident` surfaces today."""
         extra = self.run.extra
         return _spent(
             extra.get("result"),
@@ -187,16 +156,7 @@ def run_arm(
     shift_id: str = UNKNOWN,
     run_id: str = UNKNOWN,
 ) -> DutyRun:
-    """One arm over one case in this process. `model` is whatever drives it.
-
-    `memory_path` is how an incident joins a shift: point every incident of a
-    day at one store and the notes cross, which is the whole of what a shift
-    shares. Left unset the run gets a store of its own and inherits nothing.
-
-    `shift_id` and `run_id` only reach the spans. An incident worked on its own
-    belongs to no day, and borrowing its own id for one would invent a shift in
-    the spend table.
-    """
+    """One arm over one case in this process. `model` is whatever drives it."""
     module = import_module(ARMS[arm])
     with working(_case_id(case), shift_id, run_id), filling() as mirror:
         run = run_incident(
@@ -219,12 +179,7 @@ def run_arm(
 
 
 def _budgets_for(arm: Arm) -> int | dict[str, int]:
-    """The orchestrated arm's per-seat map, or the single agent's one number.
-
-    One place, because the three entry points — an incident, a shift and a
-    resume — each have to ask. Left to each of them, `--incident --arm harness`
-    ran its seats on a flat default while a shift ran them on the real map.
-    """
+    """The orchestrated arm's per-seat map, or the single agent's one number."""
     return SHIFT_BUDGETS if arm == HARNESS else MAX_REQUESTS
 
 
@@ -245,23 +200,10 @@ def _spent(
     requests: int | None = None,
     input_tokens: int | None = None,
 ) -> dict[str, Any]:
-    """What a run cost, in the one shape every entry point records.
-
-    One place, because an incident, a shift and a resume each have to write it,
-    and a field recorded by two of the three is a column the write-up cannot
-    fill for every row.
-
-    Output tokens and the price come off `result.usage`, so a run that failed
-    before producing one reports them as unknown rather than as zero: output
-    costs several times input, and a zero there would read as a free run and
-    score as the cheaper arm. `cost_usd` is the price the model's own usage
-    reports and is `None` when the provider cannot be priced — never a figure
-    kept by hand here.
-    """
-    # The run's own counter first, then the one the tool calls were filling,
-    # then what the simulator summed off the top-level messages. The middle one
-    # is the only source that survives a run which raised, and for a delegating
-    # arm the last one misses every request its seats made.
+    """What a run cost, in the one shape every entry point records."""
+    # Run counter, then the one the tool calls were filling, then the
+    # simulator's sum. Only the middle survives a run that raised, and the last
+    # misses every request a delegating arm's seats made.
     spent = getattr(result, "usage", None) or live
     priced = getattr(spent, "cost", None)
     output = getattr(spent, "output_tokens", None)
@@ -313,38 +255,12 @@ def _scripted_for(incident_id: str, arm: Arm) -> Any:
 
 
 def _case_id(case: str | Path) -> str:
-    """The incident id, from the case the run was pointed at.
-
-    The filename and not the `id:` inside it, because the spans are stamped
-    before the case is loaded. `test_the_incident_id_comes_from_the_case_not_the_filename`
-    holds the two equal for every scored case, and the fixtures that differ
-    are never run under a collector.
-    """
+    """The incident id, from the case the run was pointed at."""
     return Path(case).stem
 
 
 def endpoints_for() -> dict[str, str]:
-    """Where the operator reaches the world, or nothing when it is in here.
-
-    Empty is the in-process answer, not a failure: the servers are objects
-    rather than addresses. This is the whole of what picks a path, and it
-    reads the environment so the same command works in both topologies
-    without a flag.
-
-    **One entry when there is a gateway.** The gateway serves every tool under
-    its own namespace, so one endpoint reaches all four servers and the names
-    do the routing the ports used to. A map with four identical urls would
-    build four toolsets onto one door and offer the model everything four
-    times.
-
-    `SHIFT_WORLD_URL` is the port table and is what the operator used before
-    the gateway existed. It is kept because the world still serves those
-    ports, and a direct reach is what `04-24x7/03c` closes off at the network
-    rather than in code.
-
-    `/mcp` and not `/mcp/`: the servers mount a Starlette `Route`, so the
-    trailing form answers 307 and `httpx` does not follow redirects.
-    """
+    """Where the operator reaches the world, or nothing when it is in here."""
     from shift.world.control import MCP_PORTS
 
     door = os.getenv(GATEWAY_URL, "").rstrip("/")
@@ -358,18 +274,7 @@ def endpoints_for() -> dict[str, str]:
 
 
 def latency_of(messages: Sequence[Any]) -> dict[str, Any]:
-    """Seconds in the agent loop, from the messages themselves.
-
-    First message out to last message in. Every message pydantic-ai keeps
-    carries its own timestamp, so this is the same measurement in both
-    topologies without timing the call sites separately — and it leaves out
-    world setup, evaluation and the file write, which are identical whichever
-    arm ran.
-
-    On a scripted offline run the number measures this machine rather than the
-    design. The comparison that means anything comes from the paid runs, and
-    the write-up says which population a figure came from.
-    """
+    """Seconds in the agent loop, from the messages themselves."""
     stamps = sorted(stamp for stamp in (getattr(m, "timestamp", None) for m in messages) if stamp)
     if len(stamps) < 2:
         return {"agent_s": 0.0}
@@ -377,19 +282,7 @@ def latency_of(messages: Sequence[Any]) -> dict[str, Any]:
 
 
 def refusals_in(messages: Sequence[Any]) -> list[dict[str, Any]]:
-    """The actions a control stopped, from what the model was handed back.
-
-    The only place they exist. A refusal never reaches the world, so it is in
-    neither the trace nor the action log, and the tool return the model read is
-    the whole record of it.
-
-    Matched on `origin` rather than on `error == "refused"`. The gates say
-    `refused`; the gateway says what it refused *for* —
-    `idempotency_key_required`, `tool_not_available_to_seat` — and keying on
-    the one word would have recorded three controls and silently dropped two.
-    `origin` is the field every control carries, which is why it is never
-    optional.
-    """
+    """The actions a control stopped, from what the model was handed back."""
     found: list[dict[str, Any]] = []
     for message in messages:
         for part in message.parts:
@@ -402,19 +295,8 @@ def refusals_in(messages: Sequence[Any]) -> list[dict[str, Any]]:
 def head_commit() -> str:
     """The sha this run was produced at, or `unknown`.
 
-    Git when there is a repository to ask, which is the developer's case and
-    the only answer that cannot be stale. An image carries no `.git`, so the
-    builder stamps `SHIFT_COMMIT` instead and that is read second — a record
-    unable to name the code that produced it is of little use to a write-up
-    built from twelve of them.
-
-    Asked of git first on purpose. The stamp is fixed when the image is built,
-    so in a checkout that has moved on since it would be the older answer, and
-    the point of either is to be the true one.
-
-    Still `unknown` when neither says: the last sha somebody remembers is a
-    claim rather than a fact, and `--dirty` is how the stamp admits the tree
-    had uncommitted work in it.
+    Git first, which cannot be stale; then `SHIFT_COMMIT`, which an image
+    carries because it has no `.git`. A remembered sha would be a claim.
     """
     try:
         done = subprocess.run(
@@ -441,9 +323,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     from shift.operator.seats import driven_by
 
     arguments = _parse(argv)
-    # Here and not in `run_arm`: the suite instruments itself per test, and a
-    # runner that instrumented on import would have every test in the process
-    # exporting into whichever provider was built first.
+    # Here rather than in `run_arm`. The suite instruments per test, and
+    # instrumenting on import would bind every test to the first provider.
     instrument_agents("operator")
     if arguments.shift:
         day = run_shift(
@@ -463,26 +344,24 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     where = _destination(arguments.out)
 
-    # `--live` says what drives the arm. The environment says where the world
-    # is. A scripted arm against a containerised world proves the network
-    # without a key and without spending anything.
+    # `--live` says what drives the arm; the environment says where the world
+    # is. A scripted arm against a containerised world proves the network for
+    # nothing.
     with ExitStack() as stack:
         if arguments.live:
             model: Any = _paid_model(arguments.arm)
         else:
             model = _scripted_for(arguments.incident or arguments.resume or "", arguments.arm)
             if arguments.arm == HARNESS:
-                # The Lead builds its specialists from the seat map, so a
-                # scripted top-level model is not a scripted run: undriven,
-                # the first dispatch reaches for a paid one. `--live` is meant
-                # to be the only way to spend.
+                # The Lead builds its specialists from the seat map, so
+                # undriven the first dispatch reaches for a paid model.
+                # `--live` is meant to be the only way to spend.
                 stack.enter_context(driven_by(_seat_scripts()))
 
         endpoints = endpoints_for()
         if arguments.resume:
-            # Only remote. In one process there is nothing to resume: the world
-            # and the operator died together, and an incident that outlived
-            # neither of them is not the situation this answers.
+            # Only remote. In one process the world and the operator died
+            # together, so there is nothing left open to resume.
             if not endpoints:
                 raise SystemExit("--resume needs a world to re-attach to; set SHIFT_GATEWAY_URL")
             record = resume(
@@ -525,30 +404,8 @@ def run_shift(
 ) -> ShiftRecord:
     """A whole day: each incident in order, over one memory.
 
-    `model` is what drives it. Left unset the day is scripted, which is what
-    the suite and a container run want. Given one, it drives every incident and
-    the seats build on their own map rather than on the offline scripts — the
-    four paid shifts the deliverable promises are this, and they were
-    unreachable while the models were chosen in here.
-
-    `Shift` decides the order and owns the store; `run_arm` does the work and
-    is pointed at that store, which is the whole of what the incidents share.
-    A snapshot is taken after each one, so any incident can be re-run against
-    the memory as it stood when it opened.
-
-    An incident that fails does not end the day. Verdicts are per incident,
-    and a shift that stopped at the first failure could only ever report one.
-
-    `scripts` overrides what drives a named incident, which is how a test asks
-    for a day where the first one goes badly.
-
-    Re-running into one directory starts from an empty store rather than the
-    one the last run left, so the same command twice is the same record.
-
-    Snapshot paths are stored relative to the run directory and with forward
-    slashes. An absolute path would differ between two runs of one day and
-    break the byte comparison that is this suite's whole point, and it would
-    mean nothing to a reader holding the directory somewhere else.
+    `model` drives it. Unset, the day is scripted, which is what the suite and
+    a container run want; given one, the seats build from their own map.
     """
     from contextlib import ExitStack
 
@@ -556,25 +413,19 @@ def run_shift(
 
     where = _destination(out)
 
-    # A shift starts with an empty store. Without this, running twice into one
-    # `--out` opens the store the last run left and the day inherits its own
-    # notes — the second record holds a correction of a correction, and the
-    # command that writes the milestone record uses an explicit `--out`.
+    # A shift starts with an empty store. Otherwise a second run into one
+    # `--out` inherits its own notes and records a correction of a correction,
+    # and the milestone command names an explicit `--out`.
     store = where / "memory.db"
     store.unlink(missing_ok=True)
     day = Shift(Path(directory) / SHIFT_FILE, memory_path=store)
 
-    # What drives each incident offline. A day of `CAREFUL` would have the
-    # second one believing the note, because reading the board and acting on
-    # it is exactly the wrong move there.
-    # One policy for the whole day on the orchestrated arm. The baseline needs
-    # a different script for the second incident, because reading the board and
-    # acting on it is exactly the wrong move there; the Lead gets there by
-    # recalling the note first, so it needs no special case.
+    # What drives each incident offline. The baseline needs its own script for
+    # the second incident, where acting on the board is the wrong move; the
+    # Lead recalls the note first and needs no special case.
     #
-    # A paid day takes none of it: the model decides what to do, which is the
-    # thing being measured. `scripts` still wins where a caller named one,
-    # because that is how a test asks for an incident that goes badly.
+    # A paid day takes none of it, since what the model decides is the thing
+    # being measured. `scripts` still wins where a caller named one.
     paid = model is not None
     driving: dict[str, Any] = dict(scripts or {})
 
@@ -582,12 +433,9 @@ def run_shift(
     snapshots: list[str] = []
     with ExitStack() as stack:
         if arm == HARNESS and not paid:
-            # The Lead builds its specialists itself, from the seat map. Left
-            # alone they reach for two paid models and the day dies at the
-            # first dispatch; driven by the baseline's script they reach for
-            # `list_alerts`, which the Lead does not hold.
-            #
-            # Not on a paid day, where reaching for those models is the point.
+            # The Lead builds its specialists from the seat map, so undriven
+            # they reach for two paid models. Skipped on a paid day, where
+            # reaching for them is the point.
             stack.enter_context(driven_by(_seat_scripts()))
         for position, incident_id in enumerate(day.incidents, start=1):
             default = model if paid else _scripted_for(incident_id, arm)
@@ -621,16 +469,7 @@ def run_shift(
 
 
 def _handover(day: Shift) -> dict[str, Any]:
-    """What the day hands over, and what it took out of service doing so.
-
-    `MemoryStore.all()` includes superseded records and `evaluate`'s memory
-    rule does not, so one list under `memory` had the record disagreeing with
-    the scorer about what the day left behind — and the replay presenting a
-    note the shift had just corrected as part of the handover.
-
-    The retired ones are kept rather than dropped: "this was corrected today"
-    is exactly what a handover is for.
-    """
+    """What the day hands over, and what it took out of service doing so."""
     held = [note.public() for note in day.memory.all()]
     return {
         "memory": [note for note in held if note.get("status") == ACTIVE],
@@ -646,14 +485,7 @@ def run_remote(
     endpoints: dict[str, str],
     run_id: str = UNKNOWN,
 ) -> IncidentRecord:
-    """The world is somewhere else and owns everything.
-
-    Remote rather than paid: a scripted model over these same endpoints is how
-    the two-container path gets exercised for nothing.
-
-    The suite never reaches this, since a test that did would need a container.
-    What it covers is the endpoint mapping handed in and the key refusal above.
-    """
+    """The world is somewhere else and owns everything."""
     import httpx2
 
     from shift.operator.facts import described_by
@@ -718,8 +550,8 @@ def _recorded(
 
     report = _claimed(report_as_dict(result.output))
     trace = control.get(f"/incident/{incident_id}/trace").json()
-    # No notes on this side: the store is the world's and a remote record
-    # carries none, so the correction check does not apply and says so.
+    # The store is the world's and a remote record carries none, so the
+    # correction check does not apply.
     ours = [
         {"name": name, "verdict": verdict_of(held), "detail": detail}
         for name, held, detail in scored(Produced(report=report, trace=trace, notes=[]))
@@ -733,9 +565,8 @@ def _recorded(
         trace=trace,
         checks=[_check(check) for check in evaluation.get("checks", [])] + ours,
         usage=usage,
-        # `_model_name` because the arm may be scripted here, and a record
-        # is serialised strictly: a `FunctionModel` would raise rather than be
-        # stringified into something that reads like a model id.
+        # `_model_name` because the arm may be scripted and a record is
+        # serialised strictly, so a `FunctionModel` raises here.
         models={arm: _model_name(model)},
         effects=control.get(f"/incident/{incident_id}/actions").json(),
         refusals=refusals_in(messages),
@@ -753,17 +584,7 @@ def resume(
     endpoints: dict[str, str],
     run_id: str = UNKNOWN,
 ) -> IncidentRecord:
-    """Work an incident the world still has open, holding only its id.
-
-    Nothing is handed over and nothing was kept. The keys are not read back
-    because they are not stored: `gates.acted` derives one from the action and
-    the target, so the same intent computes the same key in this process as in
-    the one that died, and the operator finds out an action has already been
-    taken by asking rather than by remembering.
-
-    What has to be read back is the evidence. `justified` reads step numbers
-    off the mirror, and the mirror went with the process.
-    """
+    """Work an incident the world still has open, holding only its id."""
     import httpx2
     from pydantic_ai.exceptions import UsageLimitExceeded
 
@@ -794,13 +615,7 @@ def resume(
 
 
 def standing(control: Any, incident_id: str) -> dict[str, Any]:
-    """One open incident, whole, or `KeyError` if the world no longer has it.
-
-    `KeyError` and not a class of our own: `World.get` raises it and the
-    control surface answers 404 for it, so this is the same failure having
-    crossed a network. A world that restarted rather than an operator is not
-    a resumable situation, and it has to say so rather than look empty.
-    """
+    """One open incident, whole, or `KeyError` if the world no longer has it."""
     answer = control.get(f"/incident/{incident_id}")
     if answer.status_code == 404:
         raise KeyError(incident_id)
@@ -819,15 +634,7 @@ def _drive(
     brief: dict[str, Any],
     mirror: Any = None,
 ) -> tuple[Any, dict[str, Any]]:
-    """Build the arm operator-side and run it against the world's endpoints.
-
-    `mirror` is supplied only when resuming, where it carries the reads made
-    before the restart. A fresh one is the ordinary case.
-
-    The ceiling is the arm's own, and it bounds this process rather than the
-    incident: a resumed run cannot know what the one that died already spent.
-    Unbounded, a model that starts looping here spends until someone notices.
-    """
+    """Build the arm operator-side and run it against the world's endpoints."""
     from pydantic_ai.usage import UsageLimits
 
     from meridian.agent_runtime import IncidentDeps, identity_for
@@ -836,9 +643,8 @@ def _drive(
     module = import_module(ARMS[arm])
     allowed = _budgets_for(arm)
     cap = _run_cap(allowed, getattr(module, "SEAT", None))
-    # The operator holds no simulator, so neither `deps.tools` nor the brief
-    # is reachable. The toolsets take endpoints and the brief comes back from
-    # the control surface, which is the whole difference between the paths.
+    # The operator holds no simulator, so the toolsets take endpoints and the
+    # brief comes back over the control surface.
     deps = IncidentDeps(
         tools=None,  # type: ignore[arg-type]
         identity=identity_for(ROLE),
@@ -856,18 +662,7 @@ def _drive(
 
 
 def _paid_model(arm: Arm) -> Any:
-    """The model a live run spends on, with every key it needs demanded first.
-
-    Before anything is opened. A run refused after the world is up has already
-    cost a container and a wrong impression of what works.
-
-    `require_seat_keys` as well, on the orchestrated arm. It is the first point
-    where one run can need **two** providers: with the Resolver elsewhere, a
-    preflight that checked only the top-level model passes and the day dies at
-    the first dispatch having already paid for the Lead and Triage. Nothing
-    called it until the shift could be paid for, which is where three incidents
-    of fan-out made it worth the one check.
-    """
+    """The model a live run spends on, with every key it needs demanded first."""
     model = default_model()
     require_api_key(model)
     if arm == HARNESS:
@@ -880,10 +675,8 @@ def _paid_model(arm: Arm) -> Any:
 def _destination(out: str | Path | None) -> Path:
     """Where this run's record goes, settled before the run starts.
 
-    Before and not after, because the run id stamped on every span is this
-    directory's name. Chosen once the run is over, a span raised during it
-    would carry no run id and the write-up could not tell this run's model
-    time from an earlier run's in the collector's one file.
+    The run id stamped on every span is this directory's name, so one chosen
+    afterwards leaves every span unattributable.
     """
     directory = Path(out) if out else RUNS / datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     directory.mkdir(parents=True, exist_ok=True)
@@ -908,11 +701,9 @@ def _verdict(record: IncidentRecord) -> str:
 def _claimed(report: dict[str, Any]) -> dict[str, Any]:
     """The report, with whether it claims recovery written alongside.
 
-    Derived here rather than asked of the model, which could then answer it
-    twice and differently. `meridian.evaluate` decides which statuses count as
-    a claim and is the side that scores one, so the rule is read from there;
-    the operator cannot, being fenced off from it, and restating the set there
-    would be two definitions of the same thing.
+    Derived rather than asked of the model, which could answer twice and
+    differently. `meridian.evaluate` owns the rule and the operator is fenced
+    off from it.
     """
     return report | {"claims_recovery": claims_recovery(report)} if report else report
 
@@ -930,12 +721,7 @@ def _call(call: Any) -> dict[str, Any]:
 
 
 def _ours(run: IncidentRun) -> list[tuple[str, bool, str]]:
-    """The checks a case file cannot state, scored over what the run produced.
-
-    Ours rather than the case's because `meridian.evaluate` matches literal
-    substrings, and two of these were written against the scripted fixtures'
-    own wording as a result. `shift/evaluate/trajectory.py` says which and why.
-    """
+    """The checks a case file cannot state, scored over what the run produced."""
     from shift.evaluate.trajectory import Produced, scored
 
     return scored(
@@ -950,9 +736,8 @@ def _ours(run: IncidentRun) -> list[tuple[str, bool, str]]:
 def _also_scored(run: IncidentRun) -> None:
     """Add them to the run's own evaluation, in place.
 
-    Into `evaluation.checks` and not beside it, because `passed` is a property
-    over that list — so one list is the verdict, and nothing downstream has to
-    remember a second one exists.
+    `passed` is a property over `evaluation.checks`, so one list is the verdict
+    and nothing downstream needs to know of a second.
     """
     from meridian.evaluate import Check
 
@@ -974,12 +759,7 @@ def _check(check: Any) -> dict[str, Any]:
 
 
 def _memory(run: IncidentRun) -> list[dict[str, Any]]:
-    """The shift's notes as this incident left them.
-
-    One incident is not a shift, so this is empty until the shift runner
-    carries one store across the day. It is on the record so the replay can
-    show the memory growing without reopening a store it must not touch.
-    """
+    """The shift's notes as this incident left them."""
     store = run.extra.get("memory")
     return [] if store is None else [note.public() for note in store.all()]
 
@@ -990,8 +770,8 @@ def _model_name(model: Any) -> str:
 
 def _parse(argv: Sequence[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="shift.duty.run", description=__doc__)
-    # One or the other, and `required=True` on neither: a parser that insisted
-    # on `--incident` would make `--shift` unreachable.
+    # One or the other. Requiring `--incident` would make `--shift`
+    # unreachable.
     what = parser.add_mutually_exclusive_group(required=True)
     what.add_argument("--incident", help="case id under scenarios/day-one/cases")
     what.add_argument("--shift", help="a shift directory, e.g. scenarios/day-one")

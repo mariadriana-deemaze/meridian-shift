@@ -1,21 +1,4 @@
-"""The replay UI. A viewer over a persisted record — not a fourth agent.
-
-    uv run python -m shift.ui
-
-Layout follows DESIGN.md §Layout top to bottom: title and "what to try", then
-the record picker, the seat cards, the feed, then the metric tiles and the
-check chips. Colours and type come from `theme.py`, which reads DESIGN.md's own
-front matter, so nothing here hard-codes a hex value.
-
-**There is no Run button, and that is the design.** This UI reads `runs/` and
-nothing else. It holds no model, no key and no simulator, so the demo cannot
-fail from a network, a rate limit or spend — and `--live` exists in exactly one
-place, which is the runner.
-
-The board is a replay and says so: the record is complete before the first
-frame, and the feed is stepped forward a row at a time with the cards following
-the cursor. Labelling it a replay is the difference between a demo and a lie.
-"""
+"""The replay UI. A viewer over a persisted record, and not a fourth agent."""
 
 from __future__ import annotations
 
@@ -61,24 +44,14 @@ chegar a um modelo ou a uma mensagem.
 
 
 def found_records(directory: Path = RUNS) -> list[Path]:
-    """Every persisted *incident* record, newest first.
-
-    The directory name is the clock. A shift record lives beside them and is
-    not one of them — `IncidentRecord.from_json` raises on its `handover`, so
-    offering it in the picker was a `TypeError` one click away. It is read by
-    `found_shift` instead, for the day panel.
-    """
+    """Every persisted *incident* record, newest first."""
     return sorted(
         (path for path in directory.glob("*/*.json") if not _is_shift(path)), reverse=True
     )
 
 
 def found_shift(beside: Path) -> ShiftRecord | None:
-    """The day the chosen incident belongs to, if that day was persisted.
-
-    One incident can be run on its own, so there is often no shift to show.
-    Absent is a state the panel handles rather than an error.
-    """
+    """The day the chosen incident belongs to, if that day was persisted."""
     for path in sorted(beside.parent.glob("*.json")):
         if _is_shift(path):
             return ShiftRecord.from_json(path.read_text(encoding="utf-8"))
@@ -86,11 +59,7 @@ def found_shift(beside: Path) -> ShiftRecord | None:
 
 
 def _is_shift(path: Path) -> bool:
-    """A shift record is named for the day and an arm, never for an incident.
-
-    Read off the filename rather than by parsing: the picker lists what is on
-    disk and must not have to load every file to decide what it is looking at.
-    """
+    """A shift record is named for the day and an arm, never for an incident."""
     return not path.stem.startswith("inc-")
 
 
@@ -99,18 +68,7 @@ def load(path: Path) -> IncidentRecord:
 
 
 def card_states(feed: list[Row], cursor: int) -> dict[str, theme.CardState]:
-    """Which card is working, done, waiting or in error at this point.
-
-    The seat's *latest* row decides, and nothing is sticky. A read that timed
-    out and was retried is a FAILED row followed by a successful one, and a
-    card that stayed in error from the first would say "recusado" about a seat
-    that was never refused — the refusal is on `código`, which is the whole
-    point of drawing that card separately.
-
-    Only *mid*-replay is a seat "working". Once the cursor reaches the end the
-    run is over and nothing is in flight, so the cards settle into done,
-    waiting or error — leaving one amber would claim work still in progress.
-    """
+    """Which card is working, done, waiting or in error at this point."""
     states: dict[str, theme.CardState] = dict.fromkeys(theme.SEATS, "idle")
     for row in feed[:cursor]:
         if row.tag in ("REJECTED", "FAILED"):
@@ -166,17 +124,7 @@ def arrow_html(area: str, glyph: str, live: bool) -> str:
 
 
 def board_html(record: IncidentRecord, feed: list[Row], cursor: int) -> str:
-    """The seats and the controls, drawn as the flow they actually form.
-
-    One CSS grid rather than `st.columns`, because columns cannot span rows or
-    put an arrow between two cells — and the arrows are what let the board be
-    read without reading the feed. They light as the replay passes through.
-
-    Two shapes, chosen by the arm. The baseline is the same flow with the
-    middle column taken out: one agent, still through `código`, still into the
-    world. Drawing the specialist cards greyed out would suggest seats that
-    exist and are idle; in that arm there are none.
-    """
+    """The seats and the controls, drawn as the flow they actually form."""
     states = card_states(feed, cursor)
     active = feed[cursor - 1].seat if 0 < cursor < len(feed) else ""
     # A card spanning both grid rows is twice as tall and carries more of its
@@ -228,12 +176,7 @@ def board_html(record: IncidentRecord, feed: list[Row], cursor: int) -> str:
 
 
 def _driving(record: IncidentRecord, seat: str) -> str:
-    """What drove this seat, falling back to what drove the arm.
-
-    A scripted run names the arm and not the three seats, and one script
-    drives all of them — so the arm's answer is this seat's answer too. A card
-    reading "—" would say the seat ran on nothing.
-    """
+    """What drove this seat, falling back to what drove the arm."""
     named = record.models.get(seat) or record.models.get(record.arm)
     return named or ("—" if record.trace else "sem corrida")
 
@@ -241,12 +184,7 @@ def _driving(record: IncidentRecord, seat: str) -> str:
 def _into_the_world(
     states: dict[str, theme.CardState], feed: list[Row], cursor: int, active: str, tall: int
 ) -> str:
-    """The tail both shapes share: through `código`, then the world.
-
-    Written once because it is the same claim in both arms — every call
-    crosses a control before it reaches anything — and two copies is how the
-    two boards would come to disagree about that.
-    """
+    """The tail both shapes share: through `código`, then the world."""
     return (
         arrow_html("ar3", "→", active == CODE)
         + arrow_html("ar4", "→", active == CODE)
@@ -260,13 +198,7 @@ def _into_the_world(
 
 
 def feed_html(feed: list[Row], cursor: int) -> str:
-    """The whole feed as one grid, so every column lines up across rows.
-
-    The cells are `div`s because `.sh-row` is `display: contents` and the rule
-    that draws the separators is `.sh-row > *`: an inline element there gets
-    blockified by the grid but keeps its own line-height, and the rows sit at
-    four slightly different heights.
-    """
+    """The whole feed as one grid, so every column lines up across rows."""
     body = "".join(
         f'<div class="sh-row" data-quiet="{int(row.quiet)}">'
         f'<div class="sh-time">{html.escape(row.time)}</div>'
@@ -300,13 +232,7 @@ def metric_html(label: str, value: str, note: str, tone: str) -> str:
 
 
 def render_metrics(record: IncidentRecord) -> None:
-    """The tiles side by side, one per column.
-
-    A flex or grid wrapper of our own would be a second layout system next to
-    Streamlit's: the tiles are top-level page furniture, so they get columns,
-    and the only hand-written grids are the ones Streamlit cannot express — the
-    board and the feed.
-    """
+    """The tiles side by side, one per column."""
     tiles = metrics(record)
     for column, tile in zip(st.columns(len(tiles)), tiles, strict=True):
         with column:
@@ -314,12 +240,7 @@ def render_metrics(record: IncidentRecord) -> None:
 
 
 def day_rows(day: ShiftRecord) -> list[tuple[str, str, str, int]]:
-    """The day as one line per incident: verdict, what it said, what it left.
-
-    `memory_after` is the store as that incident left it, so the counts only
-    ever climb — and the climb is the handover being built. A day whose counts
-    did not climb inherited nothing, which is a different system.
-    """
+    """The day as one line per incident: verdict, what it said, what it left."""
     return [
         (
             record.incident_id,
@@ -332,11 +253,7 @@ def day_rows(day: ShiftRecord) -> list[tuple[str, str, str, int]]:
 
 
 def day_html(day: ShiftRecord) -> str:
-    """One table for the day, plus the notes it hands over.
-
-    The same grid the feed uses, so the two read as one page rather than as a
-    table bolted under a timeline.
-    """
+    """One table for the day, plus the notes it hands over."""
     body = "".join(
         f'<div class="sh-row" data-quiet="0">'
         f'<div class="sh-time">{html.escape(incident)}</div>'
@@ -351,22 +268,7 @@ def day_html(day: ShiftRecord) -> str:
 
 
 def handover_html(day: ShiftRecord) -> str:
-    """What the day leaves for the next one, in the words it wrote.
-
-    The retired notes are drawn quiet, beneath the ones that carry forward.
-    "This was corrected today" is exactly what a handover is for — but a
-    superseded note listed as though it still stood tells the second
-    incident's story backwards, which is what this panel did until the record
-    learnt to tell the two apart.
-
-    Split on each note's own `status`, not on which key it arrived under.
-    Records written before the handover learnt the difference have every note
-    under `memory`, superseded ones included — and a panel that trusted the
-    key rendered all of them as carrying forward. A record is read by a later
-    version than wrote it, so the field is the answer and the shape is not.
-
-    Empty is a real answer: a day that corrected nothing hands nothing over.
-    """
+    """What the day leaves for the next one, in the words it wrote."""
     notes = [*day.handover.get("memory", []), *day.handover.get("retired", [])]
     carried = [note for note in notes if note.get("status") == ACTIVE]
     retired = [note for note in notes if note.get("status") != ACTIVE]
@@ -429,17 +331,14 @@ def main() -> None:
     record = load(chosen)
     feed = rows(record)
 
-    # A share and not a row number. The feeds are different lengths — sixteen
-    # rows for one incident, seven for another — so a row number means
-    # something different in each and the scrub reads as a different control
-    # per record. The share is the same control everywhere; the row count is
-    # still beside it, where it says which step you are on.
+    # A share rather than a row number. The feeds are different lengths, so a
+    # row number means something different in each. The row count sits beside
+    # it.
     #
     # Keyed by the record, so switching record resets the cursor. The default
-    # is seeded into the state *before* the widget exists: passing both a
-    # `value` and a `key` makes Streamlit warn, and it is right to — the two
-    # disagree on the first rerun. It opens at the end, because the usual
-    # question is what the run concluded, not what it opened with.
+    # is seeded into state before the widget exists: passing both `value` and
+    # `key` makes Streamlit warn, since the two disagree on the first rerun.
+    # It opens at the end, where the run concluded.
     step = f"cursor-{chosen}"
     st.session_state.setdefault(step, FULL)
 
