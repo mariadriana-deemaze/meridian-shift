@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import html
+from collections.abc import Iterable
 from pathlib import Path
 
 import streamlit as st
@@ -12,6 +13,7 @@ from shift.ui import theme
 from shift.ui.feed import CODE, Chip, Row, chips, metrics, rows
 
 RUNS = Path(__file__).resolve().parents[2] / "runs"
+MILESTONES = "milestones"
 LOG_LINES = 3
 FULL = 100
 ACTIVE = "active"
@@ -44,10 +46,18 @@ chegar a um modelo ou a uma mensagem.
 
 
 def found_records(directory: Path = RUNS) -> list[Path]:
-    """Every persisted *incident* record, newest first."""
-    return sorted(
-        (path for path in directory.glob("*/*.json") if not _is_shift(path)), reverse=True
+    """Every persisted *incident* record: the runs newest first, then the milestone archives.
+
+    An archive sits a level deeper than a run, so one glob cannot reach both.
+    `history/` is superseded evidence and is left out, being a picker of its own.
+    """
+    return _incidents(directory.glob("*/*.json")) + _incidents(
+        (directory / MILESTONES).glob("*/*.json")
     )
+
+
+def _incidents(found: Iterable[Path]) -> list[Path]:
+    return sorted((path for path in found if not _is_shift(path)), reverse=True)
 
 
 def found_shift(beside: Path) -> ShiftRecord | None:

@@ -347,6 +347,23 @@ def test_a_shift_record_is_not_offered_as_an_incident(day: Any) -> None:
         assert load(path).incident_id
 
 
+def test_the_picker_reaches_the_milestones_and_leaves_history_out(day: Any, tmp_path: Path) -> None:
+    """A milestone archive sits a level deeper than a run, so one glob lists none of them, and
+    the three the brief asks for were the three the UI could not open. `history/` is superseded
+    evidence and would bury the day under twenty runs of it."""
+    from shift.ui.app import found_records
+
+    _, where = day
+    one = next(iter(where.glob("inc-*.json")))
+    for place in ("20261130T000000Z", "milestones/m3-24x7", "history/paid-shift-harness-1"):
+        made = tmp_path / place
+        made.mkdir(parents=True)
+        (made / one.name).write_text(one.read_text(encoding="utf-8"), encoding="utf-8")
+
+    found = found_records(tmp_path)
+    assert [path.parent.name for path in found] == ["20261130T000000Z", "m3-24x7"]
+
+
 def test_the_day_beside_an_incident_is_found(day: Any) -> None:
     from shift.ui.app import found_records, found_shift
 

@@ -84,7 +84,9 @@ The service:
 docker compose up                         # world, gateway, operator+UI, collector
 ```
 
-Then open <http://localhost:8501>, the only published port.
+Then open <http://localhost:8501>, the only published port. Its picker offers
+this machine's runs newest first, then the three milestone archives under
+`runs/milestones/`.
 
 To read the gateway's per-seat tool listings by hand, add the overlay — it
 publishes `:8080` and changes nothing else (`compose.inspect.yaml` says why):
