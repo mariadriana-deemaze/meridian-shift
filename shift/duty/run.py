@@ -112,7 +112,7 @@ class DutyRun:
             trace=[_call(call) for call in self.run.trace],
             checks=[] if evaluation is None else [_check(check) for check in evaluation.checks],
             usage=self.usage(),
-            models={self.arm: self.model},
+            models=_models_for(self.arm, self.model),
             effects=[record.public() for record in self.run.sim.executor.audit],
             refusals=refusals_in(self.run.messages),
             seats=dict(self.seats),
@@ -565,9 +565,7 @@ def _recorded(
         trace=trace,
         checks=[_check(check) for check in evaluation.get("checks", [])] + ours,
         usage=usage,
-        # `_model_name` because the arm may be scripted and a record is
-        # serialised strictly, so a `FunctionModel` raises here.
-        models={arm: _model_name(model)},
+        models=_models_for(arm, model),
         effects=control.get(f"/incident/{incident_id}/actions").json(),
         refusals=refusals_in(messages),
         seats=dict(seats or {}),
@@ -766,6 +764,28 @@ def _memory(run: IncidentRun) -> list[dict[str, Any]]:
 
 def _model_name(model: Any) -> str:
     return model if isinstance(model, str) else SCRIPTED
+
+
+def _models_for(arm: Arm, model: Any) -> dict[str, str]:
+    """What drove each seat, named as the record has to carry it.
+
+    The Lead runs on what `build_agent` was handed, and Triage and the Resolver
+    on the seat map, so a paid harness day names three models and the write-up
+    can show which seat was the cheap one. A scripted day drives every seat from
+    function models that have no name to carry, and a record is serialised
+    strictly, so it names the arm alone.
+    """
+    from shift.operator.seats import LEAD, RESOLVER, TRIAGE, seat_models
+
+    name = _model_name(model)
+    if arm != HARNESS or name == SCRIPTED:
+        return {arm: name}
+    seats = seat_models()
+    return {
+        LEAD: name,
+        TRIAGE: _model_name(seats[TRIAGE]),
+        RESOLVER: _model_name(seats[RESOLVER]),
+    }
 
 
 def _parse(argv: Sequence[str] | None) -> argparse.Namespace:

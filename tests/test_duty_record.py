@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import subprocess
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -14,6 +15,8 @@ from shift.duty import run as duty_run
 from shift.duty.record import IncidentRecord, comparable
 from shift.duty.run import main
 from shift.duty.scripted import CAREFUL, ROLLS_BACK_THE_HERRING, run_offline
+from shift.duty.scripted.models import LEAD_WORKS_THE_SHIFT
+from shift.operator.seats import DEFAULTS
 
 INC_1 = (
     Path(__file__).resolve().parents[1] / "scenarios" / "day-one" / "cases" / "inc-1-overrun.yaml"
@@ -52,8 +55,23 @@ def test_a_value_json_cannot_hold_is_refused_rather_than_stringified() -> None:
 
 
 def test_a_record_names_the_model_per_seat() -> None:
-    """One seat now, three later."""
+    """A scripted day drives every seat from function models that have no name to carry, so it
+    names the arm alone."""
     assert run_offline(INC_1, script=CAREFUL).record().models == {"baseline": "scripted"}
+    harness = run_offline(INC_1, script=LEAD_WORKS_THE_SHIFT, harness="harness")
+    assert harness.record().models == {"harness": "scripted"}
+
+
+def test_a_paid_harness_day_names_its_three_seats_and_which_was_cheap(
+    without_a_local_dotenv: None,
+) -> None:
+    """The Lead runs on what `build_agent` was handed and the other two on the seat map, so a
+    record naming the arm alone cannot show the Resolver was the cheap seat."""
+    run = run_offline(INC_1, script=LEAD_WORKS_THE_SHIFT, harness="harness")
+    named = replace(run, model="anthropic:claude-opus-4-5").record().models
+    assert named["lead"] == "anthropic:claude-opus-4-5", "not the seat map's default"
+    assert named["triage"] == DEFAULTS["triage"] != named["resolver"] == DEFAULTS["resolver"]
+    assert "harness" not in named, "the arm is a fallback, and three seats need none"
 
 
 def test_a_record_stamps_the_milestone_and_the_commit() -> None:
