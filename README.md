@@ -118,10 +118,10 @@ docker compose run --rm operator python -m shift.duty.run --shift scenarios/day-
 docker compose run --rm operator python -m shift.duty.run --shift scenarios/day-one --live --arm baseline
 ```
 
-> **Pending:** `shift.duty.probe` and the four paid shifts. Everything above them
-> runs today: the offline suite, the offline shift, the four-service stack and
-> the overlay. A live run costs money and is never started by a hook, a test or
-> CI.
+> **Pending:** the four paid shifts, and the probe's own live call. Everything
+> above them runs today: the offline suite, the offline shift, the four-service
+> stack and the overlay. A live run costs money and is never started by a hook,
+> a test or CI.
 
 ## Shift cases
 
