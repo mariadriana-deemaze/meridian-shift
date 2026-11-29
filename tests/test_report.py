@@ -181,7 +181,7 @@ def test_a_cited_step_the_trace_does_not_hold_is_named() -> None:
     """A claim citing a step that is not there has no evidence under it, which is exactly what
     the evidence gate exists to catch."""
     out = report.traces(written(day(record(evidence=[7], trace=[]))))
-    assert "citado mas ausente do rasto" in out
+    assert "Citados mas ausentes do rasto:** 7" in out
 
 
 def test_a_refusal_keeps_its_origin_and_its_reason() -> None:
@@ -212,6 +212,27 @@ def test_the_comparison_says_when_the_baseline_wins() -> None:
     theirs = record(arm="baseline", passed=True)
     out = report.comparison(written(day(ours), day(theirs, arm="baseline")))
     assert "**Preferida:** `baseline`" in out
+
+
+def test_an_arm_is_judged_on_its_worst_repeat_and_not_on_the_last_one_read() -> None:
+    """Keying a record off `by_arm` let the second repeat overwrite the first, so the preference
+    was decided by iteration order while the tally beside it counted every run. Here the harness
+    passed once and failed once: it must not be credited with the pass."""
+    passed = record(arm="harness", passed=True)
+    failed = record(arm="harness", passed=False, checks=[{"name": "x", "verdict": "fail"}])
+    theirs = day(record(arm="baseline", passed=True), arm="baseline")
+    for order in ([passed, failed], [failed, passed]):
+        out = report.comparison(written(day(order[0]), day(order[1]), theirs))
+        assert "**Preferida:** `baseline`" in out, order
+        assert "passou, falhou (1)" in out or "falhou (1), passou" in out, "both repeats shown"
+
+
+def test_the_version_table_says_its_runs_are_scripted() -> None:
+    """Scripted archives pass by construction. Printed unlabelled beneath paid results that
+    fail, they read as a regression that never happened."""
+    out = report.comparison(written(day(record()), day(record(arm="baseline"), arm="baseline")))
+    assert "modelos programados" in out
+    assert "Não são comparáveis" in out
 
 
 def test_the_comparison_refuses_to_decide_on_different_incidents() -> None:

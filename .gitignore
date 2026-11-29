@@ -8,6 +8,11 @@
 .**.json
 **.jsonc
 docs/**
+# The directory first and its contents second. Git re-includes nothing whose
+# parent is excluded, so `!docs/assets/**` alone leaves the README pointing at
+# a file a clean clone never receives.
+!docs/assets/
+!docs/assets/**
 
 # Markdown is local by default; each document that ships is un-ignored by the
 # commit that creates it, never before.
@@ -15,6 +20,12 @@ docs/**
 !README.md
 !ARCHITECTURE.md
 !DESIGN.md
+# The write-up and its export ship with the repository. Both are matched by
+# `docs/**` above, and the markdown one by `**.md` as well, so these have to sit
+# after that rule: the last pattern to match a path is the one that decides.
+# `docs/evaluation.html` is Chrome's input for the export, and stays local.
+!docs/evaluation.md
+!docs/evaluation.pdf
 
 # Secrets and local configuration
 .env*
@@ -26,8 +37,24 @@ venv/
 __pycache__/
 *.py[cod]
 
-# Local run outputs. `runs/*` and not a bare `runs/`, because a bare directory
-# pattern ignores the marker inside it and the directory never gets tracked.
-# `!runs/.gitkeep` lands with the marker itself.
-runs/*
+# Local run outputs are untracked, except the evidence the write-up is read
+# from: the four paid shift directories, the milestone archives, and the spans
+# the model-latency figure is summed over. Whole directories, because a shift
+# record names its snapshots by relative path and tracking the record without
+# them commits a reference to a file a clone never receives. Named rather than
+# globbed, because which runs count as evidence is a decision and not a side
+# effect of a timestamp. `runs/history/` stays out: it is superseded evidence,
+# and the evaluation says it is excluded from every figure.
+runs/**
 !runs/.gitkeep
+!runs/spans.jsonl
+!runs/20261129T193249Z/
+!runs/20261129T193249Z/**
+!runs/20261129T193836Z/
+!runs/20261129T193836Z/**
+!runs/20261129T194441Z/
+!runs/20261129T194441Z/**
+!runs/20261129T195218Z/
+!runs/20261129T195218Z/**
+!runs/milestones/
+!runs/milestones/**

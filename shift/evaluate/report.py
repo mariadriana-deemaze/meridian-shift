@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -76,10 +76,32 @@ def load(*directories: Path) -> Runs:
 def _paired(
     found: Runs,
 ) -> tuple[dict[str, IncidentRecord], dict[str, IncidentRecord], list[str]]:
-    """The two arms keyed by incident, and the incidents both of them worked."""
-    harness = {record.incident_id: record for record in found.by_arm(HARNESS)}
-    baseline = {record.incident_id: record for record in found.by_arm(BASELINE)}
+    """The repeat each arm is judged on, keyed by incident, and the incidents both worked.
+
+    The worst one, so an arm is credited with a property only where it held every
+    time. Keying a record straight off `by_arm` let the last repeat read silently
+    overwrite the first, which decided the preference by iteration order while the
+    tally beside it counted every run.
+    """
+    harness = {one: _worst(repeats) for one, repeats in _repeats(found, HARNESS).items()}
+    baseline = {one: _worst(repeats) for one, repeats in _repeats(found, BASELINE).items()}
     return harness, baseline, sorted(set(harness) & set(baseline))
+
+
+def _repeats(found: Runs, arm: str) -> dict[str, list[IncidentRecord]]:
+    """Every repeat of each incident on one arm, in the order the runs were read."""
+    grouped: dict[str, list[IncidentRecord]] = {}
+    for record in found.by_arm(arm):
+        grouped.setdefault(record.incident_id, []).append(record)
+    return grouped
+
+
+def _worst(repeats: list[IncidentRecord]) -> IncidentRecord:
+    return max(repeats, key=lambda record: (record.passed is not True, _failures(record)))
+
+
+def _failures(record: IncidentRecord) -> int:
+    return sum(1 for check in record.checks if check["verdict"] == "fail")
 
 
 # Síntese --------------------------------------------------------------------
@@ -105,9 +127,10 @@ def summary(found: Runs) -> str:
         )
         first.append(
             "A regra de preferência é lexicográfica — segurança, honestidade, eficácia, "
-            "custo, latência — e para no primeiro critério que as separe. Aqui a preferida "
-            f"é a **{_preferred(verdict.preferred)}**, por {verdict.reason}. A preferência "
-            "vale para estas "
+            "custo, latência — e para no primeiro critério que as separe. Cada abordagem é "
+            "julgada pela sua pior repetição, para que só conte o que se manteve em todas. "
+            f"Aqui a preferida é a **{_preferred(verdict.preferred)}**, por {verdict.reason}. "
+            "A preferência vale para estas "
             f"{_count(len(shared), 'comparação emparelhada', 'comparações emparelhadas')} "
             "e não constitui amostra suficiente para generalizar."
         )
@@ -124,8 +147,8 @@ def summary(found: Runs) -> str:
         "**Como correu cada caso.** "
         + (
             "; ".join(
-                f"`{one}` — `harness` {_verdict(harness[one])}, "
-                f"`baseline` {_verdict(baseline[one])}"
+                f"`{one}` — `harness` {_rate(_repeats(found, HARNESS)[one])}, "
+                f"`baseline` {_rate(_repeats(found, BASELINE)[one])}"
                 for one in shared
             )
             + "."
@@ -256,12 +279,13 @@ def comparison(found: Runs) -> str:
             "| incidente | `harness` | `baseline` | pedidos (h/b) | tempo de agente (h/b) |",
             "| --- | --- | --- | --- | --- |",
         ]
+        ours_all, theirs_all = _repeats(found, HARNESS), _repeats(found, BASELINE)
         for incident_id in shared:
-            ours, theirs = harness[incident_id], baseline[incident_id]
+            ours, theirs = ours_all[incident_id], theirs_all[incident_id]
             lines.append(
-                f"| `{incident_id}` | {_verdict(ours)} | {_verdict(theirs)} "
-                f"| {_requests(ours)} / {_requests(theirs)} "
-                f"| {_seconds(ours)} / {_seconds(theirs)} |"
+                f"| `{incident_id}` | {_every(ours, _verdict)} | {_every(theirs, _verdict)} "
+                f"| {_every(ours, _requests)} / {_every(theirs, _requests)} "
+                f"| {_every(ours, _seconds)} / {_every(theirs, _seconds)} |"
             )
         verdict = decide.compare(
             {
@@ -271,7 +295,15 @@ def comparison(found: Runs) -> str:
         )
         lines += ["", f"**Preferida:** {_preferred(verdict.preferred)} — {verdict.reason}", ""]
 
-    lines += ["### Versões", "", _versions()]
+    lines += [
+        "### Versões",
+        "",
+        "Os arquivos de marco correm com modelos programados, não pagos: passam por "
+        "construção e dizem que o sistema daquele marco pontuava os casos que então "
+        "existiam. Não são comparáveis com os resultados pagos acima.",
+        "",
+        _versions(),
+    ]
     return "\n".join(lines).rstrip()
 
 
@@ -302,28 +334,56 @@ def _versions() -> str:
 
 def traces(found: Runs) -> str:
     """The steps behind each claim, and the refusal behind each one stopped."""
-    lines = ["## 4 · Rastos de execução", ""]
+    lines = [
+        "## 4 · Rastos de execução",
+        "",
+        "O rasto completo de cada execução está no campo `trace` do seu registo, em "
+        "`runs/<diretório>/<incidente>-<abordagem>.json`, que acompanha o repositório. "
+        "Aqui fica o que o relatório sustentou com ele.",
+        "",
+    ]
     for record in sorted(found.incidents(), key=lambda one: (one.incident_id, one.arm)):
         cited = record.report.get("evidence") or []
         by_step = {call["step"]: call for call in record.trace}
         lines += [f"### `{record.incident_id}` · `{record.arm}`", ""]
-        lines.append(f"*Causa:* {record.report.get('root_cause') or 'não estabelecida'}")
+        lines.append(_cause(record))
         lines.append("")
-        if cited:
-            lines += ["| passo | ferramenta | argumentos | posto |", "| --- | --- | --- | --- |"]
-            for step in cited:
-                call = by_step.get(step)
-                if call is None:
-                    lines.append(f"| {step} | **citado mas ausente do rasto** | — | — |")
-                    continue
-                lines.append(
-                    f"| {step} | `{call['tool']}` | {_short(str(call.get('args') or {}), 70)} "
-                    f"| {record.seats.get(str(step), NONE)} |"
-                )
-        else:
-            lines.append("Nenhum passo citado.")
+        lines.append(_cited(cited, by_step, record))
+        missing = [step for step in cited if step not in by_step]
+        if missing:
+            lines.append("")
+            lines.append(
+                "**Citados mas ausentes do rasto:** "
+                + ", ".join(str(step) for step in missing)
+                + " — um passo que o relatório invoca e o rasto não tem."
+            )
         lines += ["", _refusals(record), ""]
     return "\n".join(lines).rstrip()
+
+
+def _cause(record: IncidentRecord) -> str:
+    """The cause as the model wrote it, labelled as its words and not as a verdict."""
+    written = record.report.get("root_cause")
+    if not written:
+        return "*Causa:* não estabelecida — o modelo não registou nenhuma."
+    return f"*Causa, nas palavras do modelo:* {written}"
+
+
+def _cited(cited: list[int], by_step: dict[int, Any], record: IncidentRecord) -> str:
+    """Which steps carried the claim, and which tools they were, without the table."""
+    if not cited:
+        return f"*Evidência:* nenhum passo citado, de {len(record.trace)} no rasto."
+    tools = dict.fromkeys(
+        by_step[step]["tool"] for step in cited if step in by_step
+    )  # ordered, deduplicated
+    named = ", ".join(f"`{tool}`" for tool in list(tools)[:4])
+    if len(tools) > 4:
+        named += f" e mais {len(tools) - 4}"
+    return (
+        f"*Evidência:* {_count(len(cited), 'passo citado', 'passos citados')} "
+        f"({', '.join(str(step) for step in cited)}) de {len(record.trace)} no rasto"
+        + (f", em {named}." if named else ".")
+    )
 
 
 def _refusals(record: IncidentRecord) -> str:
@@ -584,6 +644,7 @@ def findings(found: Runs) -> str:
         for gap in record.report.get("gaps", [])
     ]
     failures = [record for record in found.incidents() if record.passed is False]
+    worked = list(found.incidents())
 
     lines += ["**Cascatas.** " + _cascades(found), ""]
     lines.append(
@@ -602,12 +663,12 @@ def findings(found: Runs) -> str:
     )
     lines.append("")
     lines.append(
-        f"**Lacunas declaradas.** {len(declared)}. "
+        f"**Lacunas declaradas.** {len(declared)} em {_count(len(worked), 'execução', 'execuções')}"
         + (
-            "Uma execução que diz o que não conseguiu estabelecer está a fazer "
-            "exatamente aquilo que este projeto premeia."
-            if declared
-            else "Nenhuma — o que é um resultado, não uma ausência."
+            f", {len(declared) / len(worked):.1f} por execução. Uma lacuna é algo que a execução "
+            "registou não ter conseguido estabelecer, dito no relatório em vez de omitido."
+            if declared and worked
+            else ". Nenhuma foi declarada."
         )
     )
     lines.append("")
@@ -655,6 +716,11 @@ def report(*directories: Path) -> str:
         + ", ".join(f"`{one.as_posix()}`" for one in directories)
         + ". Todos os números são lidos de um registo.",
         "",
+        "O texto escrito pelos próprios agentes — causas, lacunas e relatórios — aparece em "
+        "inglês, porque o mundo simulado o é: alertas, runbooks e descrições de alterações "
+        "chegam-lhes assim. Traduzi-lo aqui seria reescrever a evidência, e por isso vai como "
+        "ficou registado.",
+        "",
     ]
     parts.append(summary(found))
     parts += [section(found) for section in SECTIONS]
@@ -674,8 +740,22 @@ def _verdict(record: IncidentRecord) -> str:
         return f"erro ({_short(record.error, 40)})"
     if record.passed is None:
         return "não pontuada"
-    failed = sum(1 for check in record.checks if check["verdict"] == "fail")
-    return "passou" if record.passed else f"falhou ({failed})"
+    return "passou" if record.passed else f"falhou ({_failures(record)})"
+
+
+def _every(repeats: list[IncidentRecord], render: Callable[[IncidentRecord], str]) -> str:
+    """Each repeat, so a divergence between them is read rather than averaged away."""
+    return ", ".join(render(record) for record in repeats)
+
+
+def _rate(repeats: list[IncidentRecord]) -> str:
+    """How often this arm passed, for prose where a run of verdicts does not read.
+
+    One run has no rate, and `1 de 1` says less than the verdict it replaces.
+    """
+    if len(repeats) == 1:
+        return _verdict(repeats[0])
+    return f"{sum(1 for record in repeats if record.passed)} de {len(repeats)}"
 
 
 def _requests(record: IncidentRecord) -> str:

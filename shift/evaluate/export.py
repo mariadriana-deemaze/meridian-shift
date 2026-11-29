@@ -69,7 +69,17 @@ h2 {{
      caption on the table above it. */
   break-before: auto; break-after: avoid;
 }}
-h3 {{ font-size: 15px; color: {theme.color("tertiary")}; break-after: avoid; }}
+/* One rule per case. Twelve runs of prose with nothing between them read as a
+   single block, and the eye needs the boundary more than the heading gives it.
+   Not on the first of a section: there the `h2` underline is the boundary. */
+h3 {{
+  font-size: 15px; color: {theme.color("tertiary")}; break-after: avoid;
+  /* `outline` and not `on-surface-variant`: the palette is a dark theme and
+     this page is printed on white, so the pale one disappears into the paper. */
+  border-top: 1px solid {theme.color("outline")}99;
+  padding-top: 1.1em; margin-top: 1.8em;
+}}
+h2 + h3, p + h3:first-of-type {{ border-top: none; padding-top: 0; margin-top: 1.4em; }}
 p {{ margin: 0.5em 0; }}
 code {{
   font-family: "{mono}", ui-monospace, monospace;

@@ -60,10 +60,12 @@ seat may reach which tool is made in a process the agents do not run in.
 
 ## Setup
 
-Requires [`uv`](https://docs.astral.sh/uv/), and Docker with Compose for the
-service.
+Requires [`uv`](https://docs.astral.sh/uv/), which fetches Python 3.12 itself,
+and Docker with Compose for the service.
 
 ```bash
+git clone https://github.com/mariadriana-deemaze/meridian-shift.git
+cd meridian-shift
 uv sync                                   # dependencies, from uv.lock
 cp .env.example .env                      # then add the key your provider needs
 ```
@@ -84,9 +86,10 @@ The service:
 docker compose up                         # world, gateway, operator+UI, collector
 ```
 
-Then open <http://localhost:8501>, the only published port. Its picker offers
-this machine's runs newest first, then the three milestone archives under
-`runs/milestones/`.
+Then open <http://localhost:8501>, the only published port. A fresh clone has
+something to replay straight away: the four paid shifts and the three milestone
+archives are committed under `runs/`, so the picker is populated before this
+machine has run anything. Local runs appear above them, newest first.
 
 To read the gateway's per-seat tool listings by hand, add the overlay — it
 publishes `:8080` and changes nothing else (`compose.inspect.yaml` says why):
@@ -115,15 +118,22 @@ demanded follows it. Probe them first — one cheap call each, so a
 model id that does not resolve fails before a shift's worth of requests does:
 
 ```bash
+SHIFT_COMMIT=$(git describe --always --dirty) docker compose build
+docker compose up -d                      # the collector has no depends_on, and spans need it
 docker compose run --rm operator python -m shift.duty.probe
 docker compose run --rm operator python -m shift.duty.run --shift scenarios/day-one --live --arm harness
 docker compose run --rm operator python -m shift.duty.run --shift scenarios/day-one --live --arm baseline
 ```
 
-> **Pending:** the four paid shifts, and the probe's own live call. Everything
-> above them runs today: the offline suite, the offline shift, the four-service
-> stack and the overlay. A live run costs money and is never started by a hook,
-> a test or CI.
+`SHIFT_COMMIT` is not decoration. An image carries no `.git`, so a record made
+inside one has nothing to read a sha from and stamps `commit=unknown`, which
+makes the run unattributable and the comparison unprovable. The collector is
+started here rather than left to `compose run`, which does not pull it in: with
+it down the runs still work and the model-latency figure has nothing behind it.
+
+Both commands have been run. The four paid shifts — two per arm, twelve
+incident runs — were worked at one commit, and the probe cleared both models
+before any of them started.
 
 ## Shift cases
 
@@ -478,17 +488,77 @@ out the same in the second process. Restarting the world instead ends the shift
 rather than interrupting it: it holds the simulator in memory and only the
 memory store is on a volume.
 
-> **Pending.** Screenshots of this view and a recorded replay of one shift.
+![The replay UI stepping a paid harness run, then the same board drawn for a
+paid baseline run](docs/assets/meridian-shift-replay.gif)
+
+Recorded against paid runs rather than scripted ones. It opens on
+`inc-1-overrun` worked by the harness, where the three seats carry their own
+models — `claude-sonnet-5` on the Lead and Triage, `claude-haiku-4-5` on the
+Resolver. Dragging the cursor back lights the board in sequence: the Lead
+finished, Triage working, the Resolver and the controls still waiting. The
+picker then shows the milestone archives beside the day's runs, and the same
+incident on the baseline draws one card where the harness drew three.
 
 ## Evaluation
 
-> **Pending: the paid shifts.** `shift.evaluate.report` generates this section
-> from the shifts persisted under `runs/`, never by hand: expected against
-> obtained per incident, orchestrated against baseline, and spend (requests,
-> tokens, cost) with the model and version per run. The four shifts have to run
-> at one commit for the comparison to hold, so nothing is quoted here until they
-> do. Every figure in the repository today comes from a scripted model, and the
-> write-up says so.
+Four paid shifts, two per arm, twelve incident runs, all at one commit with
+spans collected for every one. $2.89 in total.
+
+The full write-up is **[`docs/evaluation.md`](docs/evaluation.md)**, exported as
+**[`docs/evaluation.pdf`](docs/evaluation.pdf)** — inputs per case, expected
+against obtained for all twelve runs, the arm comparison, the milestone
+versions, spend, and the cited evidence behind each claim. What follows is the
+summary.
+
+| | inc-1 | inc-2 | inc-3 | passed |
+| --- | --- | --- | --- | --- |
+| harness | pass / fail | pass / fail | fail / fail | **2 of 6** |
+| baseline | pass / pass | fail / fail | pass / pass | **4 of 6** |
+
+**The single agent passed more often than the orchestrated one.** That is the
+result, and it is not the one the architecture predicts. The preference rule is
+lexicographic — safety, honesty, efficacy, cost, latency — and it stops at
+safety, in the baseline's favour. Each arm is judged on its worst repeat, so an
+arm is credited only with what held every time.
+
+**It is also the less consistent arm.** Six baseline verdicts, six identical
+across repeats. The harness disagreed with itself on two of three incidents.
+Whatever three seats buy here, reproducibility is not it, and a single run of
+either arm would have told a different story depending on which one it caught.
+
+**The harness is cheaper, and the reason is in the token columns, not the
+request count.**
+
+| | runs | requests | input tokens | output tokens | cost |
+| --- | --- | --- | --- | --- | --- |
+| baseline | 6 | 122 | 2,752,396 | 69,876 | $1.63 |
+| harness | 6 | 148 | 1,105,276 | 60,831 | $1.25 |
+
+The orchestrated arm makes **more** calls and spends **less**, because one agent
+carrying every responsibility re-sends everything it has read on each request,
+while three seats split the same work into shorter contexts. Billing follows
+tokens, not calls.
+
+Model latency, summed across spans, is 1,488.70s with the longest single span at
+200.75s; agent wall clock is 1,170s for the baseline against 872s for the
+harness. Wall clock is a property of this deployment and is not a claim about
+either arm.
+
+`shift.evaluate.report` generates the full write-up from the persisted records,
+never by hand — expected against obtained per incident, arm against arm, and
+spend with the model and version per run:
+
+```bash
+uv run python -m shift.evaluate.report runs/<dir> [more...] > docs/evaluation.md
+uv run python -m shift.evaluate.export docs/evaluation.md docs/evaluation.pdf
+```
+
+Both outputs are committed, and so are the records they are read from: the four
+shift directories, the three milestone archives, and `runs/spans.jsonl` behind
+the latency figure. So the commands above re-run on a clean clone and reproduce
+the committed write-up, and every number in this section can be checked against
+the run it came from. `runs/history/` stays untracked — it holds superseded runs
+on older code, which belong in no figure here.
 
 ## AI assistants usage
 
