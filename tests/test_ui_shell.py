@@ -245,6 +245,21 @@ def test_the_board_keeps_its_own_shape_for_the_baseline(careful: IncidentRecord)
         assert f"grid-area:{area}" not in drawn
 
 
+def test_a_seat_card_reserves_its_log_height() -> None:
+    """An empty Resolver is a short card, and filling it shoves the feed off the fold."""
+    css = theme.css()
+    assert "min-height: calc(3 * (12.5px * 1.35 * 2) + 2 * 7px)" in css
+
+
+def test_the_replay_feed_reserves_its_height(careful: IncidentRecord) -> None:
+    """Without a floor, each new row grows the well until max-height and the page jumps."""
+    from shift.ui.app import feed_html
+
+    assert "sh-feed-live" in feed_html(rows(careful), 3)
+    assert ".sh-feed-live" in theme.css()
+    assert "min-height: 352px" in theme.css()
+
+
 def test_both_shapes_go_through_the_control_and_into_the_world(
     orchestrated: IncidentRecord, careful: IncidentRecord
 ) -> None:
@@ -362,6 +377,29 @@ def test_the_picker_reaches_the_milestones_and_leaves_history_out(day: Any, tmp_
 
     found = found_records(tmp_path)
     assert [path.parent.name for path in found] == ["20261130T000000Z", "m3-24x7"]
+
+
+def test_the_picker_reads_a_run_stamp_as_a_date() -> None:
+    """`20261129T193836Z` is the run id the spans are keyed by, and it has to stay the directory
+    name. It does not have to be what a person reads."""
+    from shift.ui.app import label_for
+
+    assert label_for(Path("runs/20261129T193836Z/inc-1-overrun-harness.json")) == (
+        "29/11/2026 19:38 UTC · inc-1-overrun-harness"
+    )
+
+
+def test_the_picker_leaves_a_name_that_is_already_readable() -> None:
+    """A milestone archive and a `--out` directory are named by a person, so reformatting them
+    would be inventing a date they do not carry."""
+    from shift.ui.app import label_for
+
+    assert label_for(Path("runs/milestones/m3-24x7/inc-3-lost-answer-harness.json")) == (
+        "m3-24x7 · inc-3-lost-answer-harness"
+    )
+    assert label_for(Path("runs/span-check/inc-1-overrun-baseline.json")) == (
+        "span-check · inc-1-overrun-baseline"
+    )
 
 
 def test_the_day_beside_an_incident_is_found(day: Any) -> None:

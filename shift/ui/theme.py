@@ -272,7 +272,13 @@ html, body, [class*="st-"] {{ font-family: var(--sh-sans); color: var(--sh-on); 
 .sh-card-model svg {{ width: 11px; height: 11px; flex: none; opacity: 0.9; }}
 /* Each line the seat produced carries its own tag chip, the same vocabulary
    as the feed — plain `CONTRACT · …` text had no contrast against the body. */
-.sh-card-log {{ margin-top: 9px; display: flex; flex-direction: column; gap: 7px; }}
+/* Three two-line slots, whether the seat has spoken or not. Filling a
+   Resolver used to grow its grid row, which grew the board, which shoved
+   the feed off the fold. `3` and the two-line clamp match `LOG_LINES`. */
+.sh-card-log {{
+  margin-top: 9px; display: flex; flex-direction: column; gap: 7px;
+  min-height: calc(3 * (12.5px * 1.35 * 2) + 2 * 7px);
+}}
 .sh-act {{ display: flex; gap: 7px; align-items: flex-start; }}
 .sh-act .sh-tag {{ flex: none; }}
 .sh-act-text {{
@@ -298,6 +304,10 @@ html, body, [class*="st-"] {{ font-family: var(--sh-sans); color: var(--sh-on); 
   display: grid; grid-template-columns: 48px 176px max-content 1fr;
   gap: 0 14px; align-items: baseline; align-content: start;
 }}
+/* The replay feed grows a row per tick. Pin the well so early cursor
+   positions do not jump the metrics. Day and handover tables share
+   `.sh-feed` without this floor — they do not change with the cursor. */
+.sh-feed-live {{ min-height: 352px; }}
 .sh-row {{ display: contents; }}
 /* The row has no box of its own now, so the rule goes on its cells. */
 .sh-row > * {{ padding: 8px 0; border-bottom: 1px solid {color("surface-variant")}; }}

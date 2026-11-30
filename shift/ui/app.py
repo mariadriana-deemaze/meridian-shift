@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import html
 from collections.abc import Iterable
+from datetime import datetime
 from pathlib import Path
 
 import streamlit as st
@@ -14,6 +15,9 @@ from shift.ui.feed import CODE, Chip, Row, chips, metrics, rows
 
 RUNS = Path(__file__).resolve().parents[2] / "runs"
 MILESTONES = "milestones"
+# How `_destination` names a run directory, and the run id every span carries.
+RUN_STAMP = "%Y%m%dT%H%M%SZ"
+READABLE = "%d/%m/%Y %H:%M UTC"
 LOG_LINES = 3
 FULL = 100
 ACTIVE = "active"
@@ -54,6 +58,24 @@ def found_records(directory: Path = RUNS) -> list[Path]:
     return _incidents(directory.glob("*/*.json")) + _incidents(
         (directory / MILESTONES).glob("*/*.json")
     )
+
+
+def label_for(path: Path) -> str:
+    """How one record reads in the picker.
+
+    The directory name is the run id the spans are keyed by, so it stays as it
+    is on disk; this is only what a person reads. A name that was chosen by a
+    person — a milestone archive, or a `--out` directory — is left alone, since
+    reformatting it would invent a date it does not carry.
+    """
+    return f"{_when(path.parent.name)} · {path.stem}"
+
+
+def _when(directory: str) -> str:
+    try:
+        return datetime.strptime(directory, RUN_STAMP).strftime(READABLE)
+    except ValueError:
+        return directory
 
 
 def _incidents(found: Iterable[Path]) -> list[Path]:
@@ -100,18 +122,31 @@ def last_rows(feed: list[Row], cursor: int, seat: str, limit: int = LOG_LINES) -
     return mine[-limit:]
 
 
-def card_html(seat: str, state: theme.CardState, model: str, log: list[Row], area: str) -> str:
+def _log_html(log: list[Row], slots: int) -> str:
+    """The most recent lines that fit the card. Height is reserved in CSS."""
+    shown = log[:slots]
+    if not shown:
+        return '<div class="sh-act"><span class="sh-act-text">—</span></div>'
+    return "".join(
+        f'<div class="sh-act"><span class="sh-tag" data-tag="{row.tag}">{row.tag}</span>'
+        f'<span class="sh-act-text">{html.escape(row.text[:180])}</span></div>'
+        for row in shown
+    )
+
+
+def card_html(
+    seat: str,
+    state: theme.CardState,
+    model: str,
+    log: list[Row],
+    area: str,
+    *,
+    slots: int = LOG_LINES,
+) -> str:
     """One seat card: name, state, the model that drove it, its last lines."""
     # Icons are markup and must not be escaped; only the text around them is.
     icon = theme.ICON_CODE if seat == CODE else theme.ICON_MODEL
-    entries = (
-        "".join(
-            f'<div class="sh-act"><span class="sh-tag" data-tag="{row.tag}">{row.tag}</span>'
-            f'<span class="sh-act-text">{html.escape(row.text[:180])}</span></div>'
-            for row in log
-        )
-        or '<div class="sh-act"><span class="sh-act-text">—</span></div>'
-    )
+    entries = _log_html(log, slots)
     return (
         f'<div class="sh-card" data-state="{state}" style="grid-area:{area}">'
         f'<div class="sh-card-head">'
@@ -150,6 +185,7 @@ def board_html(record: IncidentRecord, feed: list[Row], cursor: int) -> str:
                 _driving(record, BASELINE),
                 last_rows(feed, cursor, BASELINE, tall),
                 "one",
+                slots=tall,
             )
             + _into_the_world(states, feed, cursor, active, tall)
         )
@@ -164,6 +200,7 @@ def board_html(record: IncidentRecord, feed: list[Row], cursor: int) -> str:
             _driving(record, LEAD),
             last_rows(feed, cursor, LEAD, tall),
             "dl",
+            slots=tall,
         )
         + arrow_html("ar1", "→", active == TRIAGE)
         + arrow_html("ar2", "→", active == RESOLVER)
@@ -199,7 +236,12 @@ def _into_the_world(
         arrow_html("ar3", "→", active == CODE)
         + arrow_html("ar4", "→", active == CODE)
         + card_html(
-            CODE, states[CODE], "determinístico", last_rows(feed, cursor, CODE, tall), "code"
+            CODE,
+            states[CODE],
+            "determinístico",
+            last_rows(feed, cursor, CODE, tall),
+            "code",
+            slots=tall,
         )
         + arrow_html("ar5", "→", active == CODE)
         + '<div class="sh-sim" style="grid-area:sim">MUNDO</div>'
@@ -218,7 +260,7 @@ def feed_html(feed: list[Row], cursor: int) -> str:
         f"</div>"
         for row in feed[:cursor]
     )
-    return f'<div class="sh-feed">{body}</div>'
+    return f'<div class="sh-feed sh-feed-live">{body}</div>'
 
 
 def chips_html(found: list[Chip]) -> str:
@@ -335,7 +377,7 @@ def main() -> None:
     chosen = st.selectbox(
         "registo",
         available,
-        format_func=lambda path: f"{path.parent.name} · {path.stem}",
+        format_func=label_for,
         label_visibility="collapsed",
     )
     record = load(chosen)
