@@ -134,7 +134,8 @@ Two packages sit at the root, so the provenance is visible in the tree.
 tests, and stays a library with no HTTP, no services and no knowledge of ours.
 It arrived in the first commit, which touches `meridian/` and nothing else, so
 `git log -- meridian/` is the whole answer to what changed in it. Three commits
-since have changed its behaviour, each named for its reason. It ships with tests
+since have changed its behaviour, each named for its reason; a fourth touched
+two docstrings and nothing else. It ships with tests
 of its own, but they read their cases from the course archive rather than from
 this repository, so they are not run here.
 

@@ -55,6 +55,7 @@ seat may reach which tool is made in a process the agents do not run in.
 - [Decisions](#decisions)
 - [Limitations](#limitations)
 - [Demo](#demo)
+- [Milestone versions](#milestone-versions)
 - [Evaluation](#evaluation)
 - [AI assistants usage](#ai-assistants-usage)
 
@@ -100,11 +101,18 @@ docker compose exec gateway python -m shift.gateway seats
 ```
 
 ```
-lead        5  operations.correct_memory, operations.list_runbooks, …
-triage     34  deployments.get_deployment, monitoring.list_alerts, …
-resolver   38  deployments.restart_workload, operations.action_status, …
-baseline   51  monitoring.ack_alert, tickets.transition_issue, …
+baseline   51  deployments.get_deployment, deployments.get_deployment_diff, deployments.get_pipeline_status, deployments.get_service …
+lead        5  operations.correct_memory, operations.list_runbooks, operations.read_runbook, operations.recall_memory …
+resolver   38  deployments.get_deployment, deployments.get_deployment_diff, deployments.get_pipeline_status, deployments.get_service …
+triage     34  deployments.get_deployment, deployments.get_deployment_diff, deployments.get_pipeline_status, deployments.get_service …
 ```
+
+Seats alphabetically, tools alphabetically within each, so three of the four
+rows open identically and the **count** is what separates them. The Lead is the
+one that reads differently at a glance: five tools, none of which touch the
+exchange. What the counts do not show is that `resolver` and `triage` differ by
+the actions rather than the reads, which is why the gateway decides on arguments
+and not only on names.
 
 It opens an incident if the world has none, because each server accepts a token
 minted when one does — so an idle stack lists nothing for every seat, correctly
@@ -457,6 +465,46 @@ seen to fail**.
 - **Latency is reported as two numbers.** Only model latency is compared between
   arms; wall clock is a property of the deployment and is named as one.
 
+### What the paid runs found
+
+Four behavioural limits, measured rather than assumed. Each is a result the
+checks caught, not a defect left in the code.
+
+- **A plausible recent change attracts a rollback.** `inc-2-inherited-note` is
+  the case whose correct answer is to measure, correct the inherited note, and
+  act on nothing: the lag is in the data and no change explains it. Across the
+  paid runs, almost every one rolled back `CHG-4302` anyway — a real, recent,
+  market-data change that happens to be nearby. Both arms, repeatedly. It is the
+  most reproducible behaviour in the set, and the one check that forbids the
+  action is what makes it visible.
+- **Delegation narrows what the orchestrated arm looks at.** `inc-3-lost-answer`
+  puts the symptom on `matching-engine` and the cause on `market-data`. The
+  baseline, holding the whole incident in one context, lists market-data's
+  deployments every time. The harness never does, and the reason is structural
+  rather than a model failing: the Lead recalls market-data's memory and even
+  searches `CHG-5102` by name, but it holds no vendor read and can only ask
+  Triage, which answers inside the scope of the question it was given. The seat
+  that knows is not the seat that can look. Ruled out by the records: tool access
+  (Triage holds the read), information asymmetry (`build_prompt` is identical
+  across arms), the affirmation ceiling (a run with zero refusals failed the same
+  way), and knowledge.
+- **A required read is a proxy, and both arms miss what it stands for.** That
+  same check exists so the rollback is a reading rather than a reach for the
+  newest id. The harness reaches the right change by another route — the logs name
+  `CHG-5102` outright — and fails the proxy; the baseline satisfies it with a
+  listing taken *before* it acts, which cannot discover `CHG-5119` landing at
+  17:31. No run on either arm ever named that change. The trap the case sets was
+  stepped into by nobody and is scored against one arm only.
+- **Divergence dominates at this sample size.** `inc-1-overrun` on the harness
+  went pass, fail, pass, fail across four paid runs of identical code at one
+  commit. Any single-shift comparison here is noise, which is why the write-up
+  judges each arm by its worst repetition and says so.
+
+The orchestrated arm is also the cheaper one — roughly half the baseline's spend
+on the same three incidents — and still scores lower. Cheaper and worse is the
+honest summary, and it is the answer to the course's own question about whether
+more structure is better on every case, every time.
+
 ## Demo
 
 The UI replays a persisted shift incident by incident: the seats as cards, the
@@ -498,6 +546,35 @@ Resolver. Dragging the cursor back lights the board in sequence: the Lead
 finished, Triage working, the Resolver and the controls still waiting. The
 picker then shows the milestone archives beside the day's runs, and the same
 incident on the baseline draws one card where the harness drew three.
+
+## Milestone versions
+
+The course builds three milestones over nine sessions, and this repository is
+all three in one system. There are no git tags; a milestone is a value of
+`shift.MILESTONE`, and every run record stamps it beside the commit sha — so a
+record says which system produced it rather than which label a branch carried.
+
+The versions themselves are scored runs, archived under `runs/milestones/`:
+
+| archive | course milestone | what it holds |
+|---|---|---|
+| `m1-first-line` | First Line Incident Agent, sessions 1–3 | `inc-1-overrun` on the baseline. One incident, one arm, no memory between runs |
+| `m2-on-call` | Production On-Call Agent, sessions 4–6 | two incidents on the baseline, plus `memory.db` and the per-incident snapshots |
+| `m3-24x7` | 24/7 Incident Response Center, sessions 7–9 | three incidents on **both** arms, with the day's shift records |
+
+The contents are the progression, not a label on it: memory and snapshots appear
+at `m2` because that is the milestone that introduced state between runs, and
+the second arm appears at `m3` because that is where coordination arrives.
+
+```bash
+uv run python -m shift.evaluate.report runs/milestones/m3-24x7
+```
+
+The replay UI lists all three beside the day's runs, so each can be opened and
+stepped through. One caveat, also stated in the write-up: the archives run on
+scripted models rather than paid ones, so they pass by construction. They show
+what each milestone's system could score on the cases that existed then, and
+they are not comparable with the paid results below.
 
 ## Evaluation
 
